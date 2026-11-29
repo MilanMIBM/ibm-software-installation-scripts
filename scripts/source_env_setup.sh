@@ -309,6 +309,16 @@ export CPD_CONFIG_PATH_CONTAINER="/cp4d_config"
 # Copy cp4d_config files into the work directory so the container can read them at /tmp/work/cp4d_config/
 _CONFIG_WORK_DIR="${CPD_CLI_WORK_PATH}/cp4d_config"
 mkdir -p "${_CONFIG_WORK_DIR}"
+# A mis-indented line in the install options makes cpd-cli reject the whole file
+# (install-components then installs nothing). Repair it in place before the copy;
+# a file that parses is not touched, and one that can't be repaired safely gets
+# an [ERROR] and is copied as is. Locally and in the runner pod alike.
+if [[ "${INSTALL_OPTIONS:-}" == "true" && -n "${INSTALL_OPTIONS_FILE:-}" && -f "${CONFIG_DIR}/${INSTALL_OPTIONS_FILE}" ]]; then
+    _io_py="python3"
+    [[ -x "${_env_repo}/.venv/bin/python" ]] && _io_py="${_env_repo}/.venv/bin/python"
+    "${_io_py}" "${_env_repo}/src/helpers/install_options_autoheal.py" "${CONFIG_DIR}/${INSTALL_OPTIONS_FILE}" 2>&1 >/dev/null | sed 's/^/[ENV] /' >&2 || true
+    unset _io_py
+fi
 # Top-level files only: subdirs (e.g. certs/) are host-side outputs and plain cp would fail on them.
 _cfg_copy_ok=1
 # A cluster folder (or an in-cluster runner slot of another product) may have no CP4D
