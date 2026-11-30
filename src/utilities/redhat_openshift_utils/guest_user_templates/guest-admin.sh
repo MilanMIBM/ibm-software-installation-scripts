@@ -43,3 +43,24 @@ SWH_ROLE_NAME="Guest Administrator"
 SWH_PERMISSIONS=()
 SWH_BASE_ROLE="zen_administrator_role"
 SWH_REMOVE_PERMISSIONS=(manage_vaults_and_secrets)
+
+# Time limits (src/utilities/time_limited_access_utils); empty for none. The
+# command-line flags of the same name (--expires-in, --group-on-expiry, ...) win.
+#   EXPIRES_IN / EXPIRES_ON   each NEW guest ends this long after creation (14d,
+#                             12h, 2w), or on this date, through that day in local
+#                             time (2026-12-31). One of the two.
+#   ON_EXPIRY                 deactivate (default: all access is taken away, the
+#                             account stays, reactivate gives it back) or delete.
+#   DELETE_AFTER              with deactivate: delete this long after (e.g. 30d).
+#   GROUP_EXPIRES_IN / GROUP_EXPIRES_ON / GROUP_ON_EXPIRY
+#                             the same for the group (deactivate takes the group's
+#                             access away and keeps the group and its members).
+#                             Used only while the group has no time-limit record,
+#                             so re-applying the template never moves its end date.
+EXPIRES_IN=""
+EXPIRES_ON=""
+ON_EXPIRY=""
+DELETE_AFTER=""
+GROUP_EXPIRES_IN=""
+GROUP_EXPIRES_ON=""
+GROUP_ON_EXPIRY=""

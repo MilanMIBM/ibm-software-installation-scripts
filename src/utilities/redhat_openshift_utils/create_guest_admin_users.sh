@@ -79,6 +79,28 @@ set -euo pipefail
 #       --sync-role             overwrite an existing Software Hub role with the
 #                               template's permissions
 #       --dry-run               validate on the server, change nothing
+#
+# Time limits (src/utilities/time_limited_access_utils). Flags win over the
+# template's settings of the same name (see guest-admin.sh):
+#       --expires-in <d>        each NEW guest ends after this long: 14d, 12h, 2w
+#                               [EXPIRES_IN]
+#       --expires-on <date>     each NEW guest ends on this date, through that day
+#                               (local time), e.g. 2026-12-31 [EXPIRES_ON]
+#       --on-expiry <action>    deactivate (take all access away, keep the
+#                               account) or delete [ON_EXPIRY, else deactivate]
+#       --delete-after <d>      with deactivate: delete this long after [DELETE_AFTER]
+#       --lock-login            with deactivate: also take the login away;
+#                               reactivate gives the same password back
+#       --group-expires-in <d>, --group-expires-on <date>, --group-on-expiry <action>
+#                               the same for the template's group [GROUP_EXPIRES_IN,
+#                               GROUP_EXPIRES_ON, GROUP_ON_EXPIRY]. The template's
+#                               values only apply while the group has no time-limit
+#                               record, so re-applying it never moves the date.
+#   Re-runs respect time limits: a template whose group was deactivated or
+#   deleted is refused (reactivate it, or forget its record, first), guests that
+#   were deactivated aren't added back to the Software Hub group, and deleted
+#   guests leave the credentials file (to <file>.expired), so they aren't
+#   recreated. The run stops when the records exist but can't be read.
 
 SECONDS=0
 trap '(( SECONDS >= 60 )) && echo "[TIMER] $(basename $0) completed in $((SECONDS/60))m $((SECONDS%60))s" || echo "[TIMER] $(basename $0) completed in ${SECONDS}s"' EXIT
@@ -119,6 +141,26 @@ MOVE_USERS=()
 FROM_GROUP=""
 COUNT_GIVEN=false
 DRY_RUN=false
+# Time-limit flags; empty means "the template's value".
+FLAG_EXPIRES_IN=""
+FLAG_EXPIRES_ON=""
+FLAG_ON_EXPIRY=""
+FLAG_DELETE_AFTER=""
+LOCK_LOGIN=false
+FLAG_GROUP_EXPIRES_IN=""
+FLAG_GROUP_EXPIRES_ON=""
+FLAG_GROUP_ON_EXPIRY=""
+# The template's time-limit settings, as one line for --list-templates.
+_expiry_text() {
+    local users="" group=""
+    [[ -n "${EXPIRES_IN}" ]] && users="guests end ${EXPIRES_IN} after creation"
+    [[ -n "${EXPIRES_ON}" ]] && users="guests end on ${EXPIRES_ON}"
+    [[ -n "${users}" ]] && users+=", then ${ON_EXPIRY:-deactivate}${DELETE_AFTER:+ (delete ${DELETE_AFTER} later)}"
+    [[ -n "${GROUP_EXPIRES_IN}" ]] && group="group ends ${GROUP_EXPIRES_IN} after its record is made"
+    [[ -n "${GROUP_EXPIRES_ON}" ]] && group="group ends on ${GROUP_EXPIRES_ON}"
+    [[ -n "${group}" ]] && group+=", then ${GROUP_ON_EXPIRY:-deactivate}"
+    print -r -- "${users}${users:+${group:+; }}${group}"
+}
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -t|--template)      TEMPLATE="${2:?--template needs a name or path}"; shift 2 ;;
@@ -129,11 +171,23 @@ while [[ $# -gt 0 ]]; do
         --from-group)       FROM_GROUP="${2:?--from-group needs a group name}"; shift 2 ;;
         --list-templates)
             for _f in "${TEMPLATE_DIR}"/*.sh(N); do
-                ( source "${_f}"; printf '%-14s %s\n' "${_f:t:r}" "${TEMPLATE_DESCRIPTION}" )
+                ( EXPIRES_IN=""; EXPIRES_ON=""; ON_EXPIRY=""; DELETE_AFTER=""
+                  GROUP_EXPIRES_IN=""; GROUP_EXPIRES_ON=""; GROUP_ON_EXPIRY=""
+                  source "${_f}"; printf '%-14s %s\n' "${_f:t:r}" "${TEMPLATE_DESCRIPTION}"
+                  _exp="$(_expiry_text)"
+                  if [[ -n "${_exp}" ]]; then printf '%-14s expiry: %s\n' "" "${_exp}"; fi )
             done
             exit 0 ;;
         --skip-softwarehub) SKIP_SWH=true; shift ;;
         --dry-run)          DRY_RUN=true; shift ;;
+        --expires-in)       FLAG_EXPIRES_IN="${2:?--expires-in needs a duration, e.g. 14d}"; shift 2 ;;
+        --expires-on)       FLAG_EXPIRES_ON="${2:?--expires-on needs a date, e.g. 2026-12-31}"; shift 2 ;;
+        --on-expiry)        FLAG_ON_EXPIRY="${2:?--on-expiry needs deactivate or delete}"; shift 2 ;;
+        --delete-after)     FLAG_DELETE_AFTER="${2:?--delete-after needs a duration, e.g. 30d}"; shift 2 ;;
+        --lock-login)       LOCK_LOGIN=true; shift ;;
+        --group-expires-in) FLAG_GROUP_EXPIRES_IN="${2:?--group-expires-in needs a duration, e.g. 30d}"; shift 2 ;;
+        --group-expires-on) FLAG_GROUP_EXPIRES_ON="${2:?--group-expires-on needs a date, e.g. 2026-12-31}"; shift 2 ;;
+        --group-on-expiry)  FLAG_GROUP_ON_EXPIRY="${2:?--group-on-expiry needs deactivate or delete}"; shift 2 ;;
         # The comment header from line 9 up to the first non-comment line.
         -h|--help)          awk 'NR >= 9 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
         *)                  echo "[ERROR] Unknown option: $1" >&2; exit 1 ;;
@@ -169,7 +223,39 @@ SWH_ROLE_NAME=""
 SWH_PERMISSIONS=()
 SWH_BASE_ROLE=""
 SWH_REMOVE_PERMISSIONS=()
+EXPIRES_IN=""
+EXPIRES_ON=""
+ON_EXPIRY=""
+DELETE_AFTER=""
+GROUP_EXPIRES_IN=""
+GROUP_EXPIRES_ON=""
+GROUP_ON_EXPIRY=""
 source "${TEMPLATE_FILE}"
+
+# --- Time limits: flags win over the template ------------------------------------
+USER_EXPIRY_FLAGS=false
+if [[ -n "${FLAG_EXPIRES_IN}${FLAG_EXPIRES_ON}" ]]; then
+    EXPIRES_IN="${FLAG_EXPIRES_IN}"
+    EXPIRES_ON="${FLAG_EXPIRES_ON}"
+    USER_EXPIRY_FLAGS=true
+fi
+[[ -z "${FLAG_ON_EXPIRY}" ]] || ON_EXPIRY="${FLAG_ON_EXPIRY}"
+[[ -z "${FLAG_DELETE_AFTER}" ]] || DELETE_AFTER="${FLAG_DELETE_AFTER}"
+GROUP_EXPIRY_FLAGS=false
+if [[ -n "${FLAG_GROUP_EXPIRES_IN}${FLAG_GROUP_EXPIRES_ON}" ]]; then
+    GROUP_EXPIRES_IN="${FLAG_GROUP_EXPIRES_IN}"
+    GROUP_EXPIRES_ON="${FLAG_GROUP_EXPIRES_ON}"
+    GROUP_EXPIRY_FLAGS=true
+fi
+[[ -z "${FLAG_GROUP_ON_EXPIRY}" ]] || GROUP_ON_EXPIRY="${FLAG_GROUP_ON_EXPIRY}"
+tla_check_expiry "guest time limit (--expires-*/EXPIRES_*)" \
+    "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}"
+tla_check_expiry "group time limit (--group-expires-*/GROUP_EXPIRES_*)" \
+    "${GROUP_EXPIRES_IN}" "${GROUP_EXPIRES_ON}" "${GROUP_ON_EXPIRY}" "" false
+if [[ "${USER_EXPIRY_FLAGS}" == true ]] && (( COUNT == 0 )); then
+    echo "[WARN] --expires-in/--expires-on apply to new guests only, and this run adds none. For existing"
+    echo "       guests use src/utilities/time_limited_access_utils/set_access_expiry.sh or extend_access.sh."
+fi
 
 # Goes into object names and the admission policy's expression.
 if [[ ! "${GUEST_GROUP}" =~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' ]]; then
@@ -188,11 +274,61 @@ for _tool in oc htpasswd openssl jq python3; do
 done
 unset _tool
 
+# Checked before anything changes: stopping at the Software Hub step would leave
+# the OpenShift part done and, for new guests, nothing after it.
+if [[ "${SKIP_SWH}" != true && -n "${SWH_ROLE_NAME}" ]]; then
+    : "${CPD_URL:?CPD_URL is not set, run 3.3.1_get_instance_creds.sh first}"
+    : "${CPD_USERNAME:?CPD_USERNAME is not set, run 3.3.1_get_instance_creds.sh first}"
+    : "${CPD_PASSWORD:?CPD_PASSWORD is not set, run 3.3.1_get_instance_creds.sh first}"
+fi
+
 ocu_login
 echo "[INFO] Logged in as:   $(oc whoami)"
 ocu_require_cluster_admin
 echo "[INFO] Template:       ${TEMPLATE_FILE:t:r} (group ${GUEST_GROUP})"
 [[ "${DRY_RUN}" == true ]] && echo "[INFO] Dry run, nothing will be changed."
+
+# --- Time limits: what earlier expiries left ---------------------------------------
+# Guests a time limit deleted leave the credentials file, so they aren't passed
+# to set_htpasswd_users.sh again. A group it deactivated is not re-applied: that
+# would give its access back. Nor is one it deleted (its record stays for a
+# while): that would bring the group back without its time limit. All of this
+# is a no-op without time-limit records.
+_sync_args=()
+[[ "${DRY_RUN}" == true ]] && _sync_args=(--dry-run)
+tla_sync_local "${_sync_args[@]}"
+unset _sync_args
+tla_states group "${GUEST_GROUP}"
+GROUP_TLA_STATE="${TLA_STATES[${GUEST_GROUP}]:-}"
+case "${GROUP_TLA_STATE}" in
+    deactivated|deactivated_locked)
+        echo "[ERROR] Group '${GUEST_GROUP}' was deactivated by its time limit; applying the template would give" >&2
+        echo "        its access back. Reactivate it first:" >&2
+        echo "        src/utilities/time_limited_access_utils/manage_time_limited_access.sh reactivate ${GUEST_GROUP}" >&2
+        exit 1 ;;
+    deleted)
+        echo "[ERROR] Group '${GUEST_GROUP}' was deleted by its time limit; applying the template would create it" >&2
+        echo "        again without one. To create it again, first drop the old record, then re-run:" >&2
+        echo "        src/utilities/time_limited_access_utils/manage_time_limited_access.sh forget ${GUEST_GROUP}" >&2
+        exit 1 ;;
+esac
+
+# Whether this run records the group's time limit: a flag always does, the
+# template's setting only while the group has no record.
+group_limit_applies() {
+    [[ -n "${GROUP_EXPIRES_IN}${GROUP_EXPIRES_ON}" ]] || return 1
+    [[ "${GROUP_EXPIRY_FLAGS}" == true || -z "${GROUP_TLA_STATE}" || "${GROUP_TLA_STATE}" == none ]]
+}
+# The engine checks the time limits before anything changes, so a value it
+# refuses stops the run while no guest exists yet. New guests get random names,
+# so a name no guest can have stands in for them.
+if [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]] && (( COUNT > 0 )); then
+    tla_preflight_set user "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}" \
+        "${GUEST_PREFIX}preflight-check"
+fi
+if group_limit_applies; then
+    tla_preflight_set group "${GROUP_EXPIRES_IN}" "${GROUP_EXPIRES_ON}" "${GROUP_ON_EXPIRY}" "" false "${GUEST_GROUP}"
+fi
 
 if [[ -n "${OCP_CLUSTER_ROLE}" ]]; then
     _rules="$(oc get clusterrole "${OCP_CLUSTER_ROLE}" -o json)" \
@@ -211,6 +347,30 @@ apply() { oc apply "${DRY_ARGS[@]}" -f - >/dev/null; }
 
 GUESTS=("${MOVE_USERS[@]}")
 NEW_GUESTS=()
+
+# --- Time limits: new guests ----------------------------------------------------------
+# A record per new guest, made right after they get their accounts and group, so
+# no later step (Software Hub, a failed check) can leave them without one: their
+# names are random, so a re-run would not know them as new.
+TLA_STATUS=""
+set_guest_time_limits() {
+    local u failed=0
+    [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]] && (( ${#NEW_GUESTS} > 0 )) || return 0
+    tla_expiry_args "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}"
+    for u in "${NEW_GUESTS[@]}"; do
+        if [[ "${DRY_RUN}" == true ]]; then
+            echo "[INFO] Would set a time limit for guest ${u}: ${TLA_SET_TEXT}."
+        elif ! tla_cli set user "${u}" "${TLA_SET_ARGS[@]}" \
+                --source-script create_guest_admin_users.sh --source-template "${TEMPLATE_FILE:t:r}"; then
+            echo "[ERROR] Time limit for guest '${u}' (${TLA_SET_TEXT}) not recorded. Set it with:" >&2
+            echo "        src/utilities/time_limited_access_utils/manage_time_limited_access.sh set user ${u} ${TLA_SET_ARGS[*]}" >&2
+            (( ++failed ))
+        fi
+    done
+    TLA_STATUS="done"
+    (( failed == 0 )) || TLA_STATUS="FAILED"
+    return 0
+}
 # Everything up to the Software Hub section is OpenShift.
 if [[ "${SWH_ONLY}" != true ]]; then
 
@@ -489,6 +649,7 @@ if [[ "${DRY_RUN}" != true ]] && (( ${#NEW_GUESTS} > 0 )); then
     oc adm groups add-users "${GUEST_GROUP}" "${NEW_GUESTS[@]}" >/dev/null
     GUESTS+=("${NEW_GUESTS[@]}")
 fi
+set_guest_time_limits
 
 fi   # SWH_ONLY
 
@@ -601,7 +762,7 @@ swh_setup() {
     fi
 
     local failed=0
-    for user in "${GUESTS[@]}"; do
+    for user in "${SWH_GUESTS[@]}"; do
         cpdapi GET "/usermgmt/v1/user/$(cpdapi_urlencode "${user}")"
         if [[ "${API_CODE}" == 404 && -n "${from_gid}" ]]; then
             echo "[ERROR] ${user}: not a Software Hub user, nothing to move." >&2
@@ -649,15 +810,42 @@ swh_setup() {
 
 SWH_STATUS="skipped"
 if [[ "${SKIP_SWH}" != true && -n "${SWH_ROLE_NAME}" ]]; then
-    : "${CPD_URL:?CPD_URL is not set, run 3.3.1_get_instance_creds.sh first}"
-    : "${CPD_USERNAME:?CPD_USERNAME is not set, run 3.3.1_get_instance_creds.sh first}"
-    : "${CPD_PASSWORD:?CPD_PASSWORD is not set, run 3.3.1_get_instance_creds.sh first}"
+    # CPD_URL, CPD_USERNAME and CPD_PASSWORD were checked before any change.
+    # Guests a time limit deactivated or deleted are never added back to the group.
+    SWH_GUESTS=("${GUESTS[@]}")
+    tla_guard_users SWH_GUESTS
     if swh_setup; then
         SWH_STATUS="done"
     else
         SWH_STATUS="FAILED"
     fi
 fi
+
+# --- Time limits: the group ----------------------------------------------------------
+# One record for the group when it has a time limit. The template's group settings
+# apply only while the group has no record yet, so re-applying the template never
+# moves its end date; the flags always do (group_limit_applies). A re-run makes
+# the record when this step didn't, so it can wait for the end of the run.
+set_group_time_limit() {
+    if [[ -n "${GROUP_EXPIRES_IN}${GROUP_EXPIRES_ON}" ]] && ! group_limit_applies; then
+        echo "[INFO] Group '${GUEST_GROUP}' already has a time-limit record; the template's GROUP_EXPIRES_* is not"
+        echo "       applied again (change it with extend_access.sh --group ${GUEST_GROUP} or --group-expires-*)."
+    elif group_limit_applies; then
+        tla_expiry_args "${GROUP_EXPIRES_IN}" "${GROUP_EXPIRES_ON}" "${GROUP_ON_EXPIRY}" "" false
+        if [[ "${DRY_RUN}" == true ]]; then
+            echo "[INFO] Would set a time limit for group ${GUEST_GROUP}: ${TLA_SET_TEXT}."
+        elif ! tla_cli set group "${GUEST_GROUP}" "${TLA_SET_ARGS[@]}" \
+                --source-script create_guest_admin_users.sh --source-template "${TEMPLATE_FILE:t:r}"; then
+            echo "[ERROR] Time limit for group '${GUEST_GROUP}' (${TLA_SET_TEXT}) not recorded. Set it with:" >&2
+            echo "        src/utilities/time_limited_access_utils/manage_time_limited_access.sh set group ${GUEST_GROUP} ${TLA_SET_ARGS[*]}" >&2
+            TLA_STATUS="FAILED"
+            return 0
+        fi
+        [[ "${TLA_STATUS}" == FAILED ]] || TLA_STATUS="done"
+    fi
+    return 0
+}
+set_group_time_limit
 
 if [[ "${DRY_RUN}" == true ]]; then
     echo "[INFO] Dry run finished. Names above are examples; a real run picks new ids."
@@ -672,4 +860,6 @@ echo "[INFO] Guests in '${GUEST_GROUP}': ${GUESTS[*]:-none}"
 [[ -z "${WORKSPACE_NAMESPACE}" ]] || echo "[INFO] Own namespace: ${WORKSPACE_NAMESPACE}"
 echo "[INFO] Software Hub: ${SWH_STATUS}"
 [[ "${SWH_ONLY}" == true ]] || echo "[INFO] Passwords:    ${CREDENTIALS_FILE}"
+[[ -z "${TLA_STATUS}" ]] || echo "[INFO] Time limits:  ${TLA_STATUS} (list_access_expiry.sh shows them)"
+[[ "${TLA_STATUS}" != FAILED ]] || exit 1
 [[ "${SWH_STATUS}" != FAILED ]] || exit 1

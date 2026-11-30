@@ -77,7 +77,23 @@ set -euo pipefail
 #                                  and identities are kept, so --idp-only (or a
 #                                  normal run) brings the same logins back.
 #   --secret-only, --idp-only and --remove-idp can't be combined, and --idp-only /
-#   --remove-idp take no -u, --reset, --reset-all or --prune.
+#   --remove-idp take no -u, --reset, --reset-all, --prune or time limit.
+#
+# Time limits (src/utilities/time_limited_access_utils), for the accounts this
+# run adds with -u (new ones only; change existing ones with set_access_expiry.sh):
+#       --expires-in <d>           end after this long: 14d, 12h, 2w
+#       --expires-on <date>        end on this date, through that day (local time),
+#                                  e.g. 2026-12-31
+#       --on-expiry <action>       deactivate (take all access away, keep the
+#                                  account) or delete [deactivate]
+#       --delete-after <d>         with deactivate: delete this long after
+#       --lock-login               with deactivate: also take the login out of the
+#                                  secret; reactivate puts the same password back
+#   Users whose time limit has deactivated them are left out of the run: no new
+#   password, and one with a locked login stays out of the secret (its saved
+#   password is kept). Users it has deleted are skipped, and their lines move
+#   from the credentials files to <file>.expired. The run stops when the
+#   time-limit records exist but can't be read.
 #
 # Cluster login (instead of OC_LOGIN):
 #   --token sha256~... [--server https://api.<cluster>:6443]
@@ -125,6 +141,11 @@ LOGIN_SERVER=""
 LOGIN_TOKEN=""
 LOGIN_USERNAME=""
 LOGIN_PASSWORD=""
+EXPIRES_IN=""
+EXPIRES_ON=""
+ON_EXPIRY=""
+DELETE_AFTER=""
+LOCK_LOGIN=false
 while [[ $# -gt 0 ]]; do
     case "$1" in
         -u|--users)
@@ -154,6 +175,11 @@ while [[ $# -gt 0 ]]; do
         --token)       LOGIN_TOKEN="${2:?--token needs a token}"; shift 2 ;;
         --username)    LOGIN_USERNAME="${2:?--username needs a username}"; shift 2 ;;
         -p|--password) LOGIN_PASSWORD="${2:?--password needs a password}"; shift 2 ;;
+        --expires-in)   EXPIRES_IN="${2:?--expires-in needs a duration, e.g. 14d}"; shift 2 ;;
+        --expires-on)   EXPIRES_ON="${2:?--expires-on needs a date, e.g. 2026-12-31}"; shift 2 ;;
+        --on-expiry)    ON_EXPIRY="${2:?--on-expiry needs deactivate or delete}"; shift 2 ;;
+        --delete-after) DELETE_AFTER="${2:?--delete-after needs a duration, e.g. 30d}"; shift 2 ;;
+        --lock-login)   LOCK_LOGIN=true; shift ;;
         # The comment header from line 9 up to the first non-comment line.
         -h|--help)     awk 'NR >= 9 { if (!/^#/) exit; sub(/^# ?/, ""); print }' "$0"; exit 0 ;;
         *)             echo "[ERROR] Unknown option: $1" >&2; exit 1 ;;
@@ -176,6 +202,15 @@ if [[ "${IDP_ONLY}" == true || "${REMOVE_IDP}" == true ]] \
     && { (( ${#CLI_USERS} + ${#RESET_USERS} > 0 )) || [[ "${PRUNE}" == true || "${RESET_ALL}" == true ]]; }; then
     echo "[ERROR] --idp-only and --remove-idp don't change users; drop -u, --reset, --reset-all and --prune." >&2
     exit 1
+fi
+tla_check_expiry "--expires-in/--expires-on" "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}"
+if [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]]; then
+    if [[ "${IDP_ONLY}" == true || "${REMOVE_IDP}" == true ]]; then
+        echo "[ERROR] --idp-only and --remove-idp don't change users; drop the time limit." >&2; exit 1
+    fi
+    if (( ${#CLI_USERS} == 0 )); then
+        echo "[ERROR] A time limit applies to the users added with -u; pass them with -u." >&2; exit 1
+    fi
 fi
 HTPASSWD_USERS+=("${CLI_USERS[@]}")
 HTPASSWD_USERS=("${(@u)HTPASSWD_USERS}")
@@ -231,6 +266,10 @@ for _u in "${RESET_USERS[@]}"; do
     fi
 done
 unset _u
+
+# Users a time limit has deleted leave the credentials file before it is read,
+# so this run can't bring them back (no-op without time-limit records).
+tla_sync_local "${CREDENTIALS_FILE}"
 
 # --- Current state ------------------------------------------------------------
 # mappingMethod 'add' for a new provider: if an OpenShift user with this name
@@ -324,6 +363,12 @@ if [[ -f "${CREDENTIALS_FILE}" ]]; then
     unset _line
 fi
 
+# --- Time limits: users this run must leave alone -------------------------------
+# A user a time limit has deactivated gets no new password (that would hand the
+# access back) and, with a locked login, stays out of the secret; a deleted one
+# isn't recreated. htpw_keep_others keeps their saved passwords.
+tla_guard_users HTPASSWD_USERS
+
 # --- Build the new htpasswd file -----------------------------------------------
 typeset -A NEW_LINES
 ISSUED=()
@@ -336,6 +381,43 @@ for _u in "${HTPASSWD_USERS[@]}"; do
     htpw_issue "${_u}"
 done
 unset _u
+
+# -u users that are new accounts: the ones a time limit applies to.
+TLA_NEW_USERS=()
+for _u in "${CLI_USERS[@]}"; do
+    if [[ -z "${CURRENT_LINES[${_u}]:-}" ]] && (( ${ISSUED[(Ie)${_u}]} )); then
+        TLA_NEW_USERS+=("${_u}")
+    fi
+done
+unset _u
+
+# The engine checks the time limit for each new -u user before anything is
+# written, so a value it refuses stops the run while no account exists yet.
+if [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]] && (( ${#TLA_NEW_USERS} > 0 )); then
+    tla_preflight_set user "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}" \
+        "${TLA_NEW_USERS[@]}"
+fi
+
+# Records the time limit for the new -u users (only when one was given).
+TLA_FAILED=()
+set_time_limits() {
+    [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]] || return 0
+    local u
+    tla_expiry_args "${EXPIRES_IN}" "${EXPIRES_ON}" "${ON_EXPIRY}" "${DELETE_AFTER}" "${LOCK_LOGIN}"
+    if (( ${#TLA_NEW_USERS} == 0 )); then
+        echo "[INFO] No new accounts from -u, so no time limit was set. For existing users use"
+        echo "       src/utilities/time_limited_access_utils/set_access_expiry.sh <user> --in <duration> | --on <date>"
+        return 0
+    fi
+    for u in "${TLA_NEW_USERS[@]}"; do
+        if ! tla_cli set user "${u}" "${TLA_SET_ARGS[@]}" --source-script set_htpasswd_users.sh; then
+            echo "[ERROR] Time limit for '${u}' (${TLA_SET_TEXT}) not recorded. Set it with:" >&2
+            echo "        src/utilities/time_limited_access_utils/manage_time_limited_access.sh set user ${u} ${TLA_SET_ARGS[*]}" >&2
+            TLA_FAILED+=("${u}")
+        fi
+    done
+    return 0
+}
 
 REMOVED=()
 htpw_keep_others HTPASSWD_USERS "in HTPASSWD_USERS or -u"
@@ -365,6 +447,10 @@ mkdir -p "$(dirname "${CREDENTIALS_FILE}")"
 chmod 600 "${CREDENTIALS_FILE}"
 unset _u
 
+# Right after the accounts exist, so a failure in a later step (OAuth, linking)
+# never leaves them without their time limit.
+set_time_limits
+
 if [[ "${SECRET_ONLY}" == true ]]; then
     echo "[INFO] --secret-only: secret openshift-config/${SECRET_NAME} and ${CREDENTIALS_FILE} written."
     if [[ "${IDP_EXISTS}" == true ]]; then
@@ -380,6 +466,7 @@ if [[ "${SECRET_ONLY}" == true ]]; then
             printf '         %-40s %s\n' "${_u}" "${SAVED_PASSWORDS[${_u}]}"
         done
     }
+    (( ${#TLA_FAILED} == 0 )) || exit 1
     exit 0
 fi
 
@@ -410,3 +497,4 @@ else
     echo "[INFO] No new passwords issued. Existing ones are in ${CREDENTIALS_FILE}."
 fi
 echo "[INFO] Grant access with set_cluster_access_groups.sh (same usernames)."
+(( ${#TLA_FAILED} == 0 )) || exit 1
