@@ -119,8 +119,10 @@ def store(path: Path, member_list: list[str] | None = None, log=print, vault: So
     names = member_names() if member_list is None else member_list
     mem = _members(vault, names, log)
     secret = {"generic": {"instance": inst, "type": type_, "namespace": header.get("namespace", ""), **values}}
-    desc = (f"{type_} instance {inst} in {header.get('namespace', '?')}: every value of "
-            f"managed-service-instances/{type_}/{path.name}")
+    # The vault rejects descriptions over 100 characters (HTTP 400).
+    desc = f"{type_} instance {inst} in {header.get('namespace', '?')} (all values of its details file)"
+    if len(desc) > 100:
+        desc = desc[:99] + "…"
     res = vault.store_secret(secret_name(type_, inst), secret, type="generic",
                              vault_urn=os.environ.get("VAULT_URN", DEFAULT_VAULT_URN), description=desc,
                              members=mem or None)

@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # --- Universal env load: walk up to repo root (env_bootstrap.sh), source it once ---
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
+source "${_CP4D_REPO_ROOT}/src/helpers/ocp_utils_helpers.sh"
 
 # Gives every OpenShift user who is an admin on the cluster the same access as
 # REFERENCE_USER (cpadmin), in two places:
@@ -33,7 +34,10 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 # authentication (ROKS_ENABLED in the platform-auth-idp configmap).
 #
 # Needs CPD_URL / CPD_USERNAME / CPD_PASSWORD from cpd_instance_details.sh
-# (written by 3.3.1_get_instance_creds.sh). Safe to re-run.
+# (written by 3.3.1_get_instance_creds.sh). Safe to re-run. Users whose time
+# limit (src/utilities/time_limited_access_utils) has deactivated or deleted
+# them are skipped, so a re-run never gives their access back. It stops when
+# the time-limit records exist but can't be read.
 #
 # Usage: grant_softwarehub_admin_to_ocp_admins.sh [--dry-run]
 
@@ -105,6 +109,9 @@ PY
 ADMIN_USERS=(${(f)"$(print -r -- "${_CLUSTER_STATE}" | awk -F'\t' '$1 == "USER" {print $2}')"})
 REF_BINDINGS=(${(f)"$(print -r -- "${_CLUSTER_STATE}" | awk -F'\t' '$1 == "BINDING" {print $2 "\t" $3 "\t" $4 "\t" $5}')"})
 unset _CLUSTER_STATE
+
+# No-op without time-limit records.
+tla_guard_users ADMIN_USERS
 
 if (( ${#ADMIN_USERS} == 0 )); then
     echo "[INFO] No OpenShift users with ${(j:/:)ADMIN_CLUSTER_ROLES} rights found (besides ${REFERENCE_USER}). Nothing to do."
