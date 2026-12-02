@@ -132,6 +132,11 @@ def fake_oc(args):
             if jp == "json":
                 print(json.dumps({"metadata": {"name": name}, "users": st["groups"][name]}))
             return 0
+        if kind == "cronjob":
+            if name in st.get("cronjobs", []):
+                print("cronjob.batch/%s" % name)
+                return 0
+            return 0 if "--ignore-not-found" in args else notfound()
         if kind == "clusterrole" and jp == "json":
             print(json.dumps({"metadata": {"name": name}, "rules": []}))
             return 0

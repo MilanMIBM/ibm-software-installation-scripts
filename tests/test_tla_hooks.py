@@ -578,7 +578,8 @@ elif args[0] == 'guard':
     names = args[args.index('--names') + 1].split(',')
     print('\\n'.join('%s none' % n for n in names if n))
 """)
-    r = env(f'"{tree}/{U}/create_guest_admin_users.sh" -n 1 --template cp4d-editor --expires-in 7d',
+    # --keep-admin-groups: Software Hub isn't reachable here, so its dynamic-group check only warns.
+    r = env(f'"{tree}/{U}/create_guest_admin_users.sh" -n 1 --template cp4d-editor --expires-in 7d --keep-admin-groups',
             oc_state=dict(_guest_state(), namespaces=[NS]), extra=dict(CPD_ENV, TLA_PY=engine))
     assert r.returncode == 1, r.out
     guest = r.state["groups"]["guest-cp4d-editors"][0]
@@ -586,6 +587,38 @@ elif args[0] == 'guard':
         ["set", "user", guest, "--expires-in", "7d", "--source-script", "create_guest_admin_users.sh",
          "--source-template", "cp4d-editor"]]
     assert "Stopped" in r.stderr
+
+
+@pytest.mark.parametrize("case", ["missing", "present", "auto-off", "no-expiry", "install-fails"])
+def test_recording_an_end_date_installs_a_missing_watcher_once(tree, env, tmp_path, case):
+    stub = tmp_path / "stub_install_watcher.zsh"
+    marker = tmp_path / "installed"
+    stub.write_text("tla_watcher_install() { print -r -- x >> %s; %s }\n"
+                    % (marker, "return 1;" if case == "install-fails" else "echo STUB-INSTALLED;"))
+    extra = {"TLA_WATCHER_INSTALLER": str(stub)}
+    if case == "auto-off":
+        extra["TLA_AUTO_WATCHER"] = "false"
+    args = "--no-expiry" if case == "no-expiry" else "--expires-in 7d"
+    r = env(_source(tree, f"tla_cli set user alice {args}; tla_cli set user bob {args}"),
+            oc_state={"namespaces": [NS], "cronjobs": ["tla-sweeper"] if case == "present" else []}, extra=extra)
+    assert r.returncode == 0, r.out
+    installs = marker.read_text().count("x") if marker.exists() else 0
+    assert installs == (1 if case in ("missing", "install-fails") else 0)
+    checks = [c for c in r.oc if " get cronjob tla-sweeper" in f" {c}"]
+    assert len(checks) == (0 if case in ("auto-off", "no-expiry") else 1)
+    assert [c[:2] for c in r.tla] == [["set", "user"], ["set", "user"]]
+    if case == "install-fails":
+        assert "Installing the watcher failed" in r.stderr
+
+
+def test_create_guest_stops_before_any_change_when_admin_groups_cant_be_checked(tree, env):
+    # Software Hub can't be reached, so its dynamic groups that give Administrator can't get the guest exclusion.
+    r = env(f'"{tree}/{U}/create_guest_admin_users.sh" -n 1 --template cp4d-editor',
+            oc_state=dict(_guest_state(), namespaces=[NS]), extra=CPD_ENV)
+    assert r.returncode == 1, r.out
+    assert "stopped before any change" in r.stderr
+    assert "groups" not in r.state
+    assert not any(c.startswith(("apply", "create", "adm", "patch", "label")) for c in r.oc)
 
 
 @pytest.mark.parametrize("binding, rc", [("missing", 0), ("patch-fails", 1)])

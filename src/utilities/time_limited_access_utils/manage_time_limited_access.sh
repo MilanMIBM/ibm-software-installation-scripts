@@ -86,6 +86,11 @@ set -euo pipefail
 # HTPASSWD_SECRET_NAME, PROJECT_CPD_INST_OPERANDS, TLA_SWEEP_INTERVAL (how often
 # the watcher runs; unset, it is read from the installed CronJob, else 15m). A
 # run can be late by up to one watcher interval.
+#
+# set, set-expiry, extend, shorten and reactivate install the watcher (default
+# schedule) when the cluster has none, as do the user/group scripts when they
+# record an end date. TLA_AUTO_WATCHER=false turns that off (end dates then only
+# get a warning until install-watcher runs).
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 ENGINE_DIR="${SCRIPT_DIR}/engine"
@@ -276,4 +281,10 @@ fi
 # names must come before its options.
 _rest=("${(@)pre[2,-1]}")
 _dd=${_rest[(ie)--]}
+# Commands that leave an end date to act on install the watcher when it's
+# missing (tla_ensure_watcher; TLA_AUTO_WATCHER=false skips it).
+if [[ "${NEEDS_LOGIN}" == true && "${verb}" == (set|set-expiry|extend|shorten|reactivate) ]] \
+        && ! (( ${_before[(Ie)--dry-run]} || ${_rest[(Ie)--dry-run]} || ${_rest[(Ie)--no-expiry]} )); then
+    tla_ensure_watcher
+fi
 exec "${TLA_PYTHON}" -I "${ENGINE_DIR}/tla.py" "${verb}" "${(@)_rest[1,_dd-1]}" "${_before[@]}" "${(@)_rest[_dd,-1]}"

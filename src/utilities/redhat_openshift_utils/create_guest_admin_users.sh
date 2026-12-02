@@ -6,7 +6,8 @@ if [ -z "${ZSH_VERSION:-}" ]; then exec zsh "$0" "$@"; fi
 
 set -euo pipefail
 
-# Creates guest accounts named guestuser_<4 character id> on the cluster's
+# Creates guest accounts named guestuser_<4 character id> (the template's
+# GUEST_PREFIX changes the guestuser_ part) on the cluster's
 # htpasswd login. What they can do comes from a template (--template): each one
 # has its own group, in OpenShift and in Software Hub, and sets the group's
 # cluster-wide role, monitoring view, editable namespaces, own namespace, Kubecost
@@ -23,6 +24,8 @@ set -euo pipefail
 #                 service instances; same OpenShift and Kubecost access
 #
 # Templates are in guest_user_templates/; guest-admin.sh explains each setting.
+# Your own templates go in configs/guest_user_templates/ (not committed, shared by
+# all clusters); a name there wins over the built-in one of the same name.
 # RBAC can't filter Secrets by who made them, so a group's own Secrets live in
 # its own namespace. In Software Hub, a role without manage_vaults_and_secrets
 # sees only vault secrets its users own or that are shared with them or a group.
@@ -41,7 +44,10 @@ set -euo pipefail
 #   - An editor can change ConfigMaps that running pods load, and the custom
 #     resources of the installed software, which their operators act on.
 #   - A Software Hub dynamic group with Administrator takes in guests whose login
-#     matches its rule, whatever the template says. The script warns about these.
+#     matches its rule, whatever the template says. Before any guest exists, the
+#     script adds userName not match <GUEST_PREFIX without its last _> to each such
+#     group's rule (an "all of" rule; an "any of" rule can't exclude anyone, so the
+#     run stops). --keep-admin-groups leaves them alone and only warns.
 #   - manage_users in a Software Hub role lets a guest give themselves
 #     Administrator (guest-admin has it, cp4d-editor doesn't).
 #
@@ -78,6 +84,8 @@ set -euo pipefail
 #       --from-group <name>     Software Hub group they leave
 #       --sync-role             overwrite an existing Software Hub role with the
 #                               template's permissions
+#       --keep-admin-groups     don't add the guest exclusion to Software Hub dynamic
+#                               groups that give Administrator; only warn
 #       --dry-run               validate on the server, change nothing
 #
 # Time limits (src/utilities/time_limited_access_utils). Flags win over the
@@ -111,8 +119,8 @@ _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]];
 source "${_CP4D_REPO_ROOT}/src/helpers/ocp_utils_helpers.sh"
 source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 
-GUEST_PREFIX="guestuser_"
 TEMPLATE_DIR="${SCRIPT_DIR}/guest_user_templates"
+LOCAL_TEMPLATE_DIR="${_CP4D_REPO_ROOT}/configs/guest_user_templates"
 
 EDIT_ROLE="guest-admin-edit-no-secrets"
 KUBECOST_UI_ROLE="guest-kubecost-ui"
@@ -141,6 +149,7 @@ MOVE_USERS=()
 FROM_GROUP=""
 COUNT_GIVEN=false
 DRY_RUN=false
+KEEP_ADMIN_GROUPS=false
 # Time-limit flags; empty means "the template's value".
 FLAG_EXPIRES_IN=""
 FLAG_EXPIRES_ON=""
@@ -170,16 +179,21 @@ while [[ $# -gt 0 ]]; do
         --move-users)       MOVE_USERS=(${(s:,:)${2:?--move-users needs a comma-separated list}}); SWH_ONLY=true; shift 2 ;;
         --from-group)       FROM_GROUP="${2:?--from-group needs a group name}"; shift 2 ;;
         --list-templates)
-            for _f in "${TEMPLATE_DIR}"/*.sh(N); do
+            typeset -A _seen=()
+            for _f in "${LOCAL_TEMPLATE_DIR}"/*.sh(N) "${TEMPLATE_DIR}"/*.sh(N); do
+                [[ -z "${_seen[${_f:t:r}]:-}" ]] || continue
+                _seen[${_f:t:r}]=1
                 ( EXPIRES_IN=""; EXPIRES_ON=""; ON_EXPIRY=""; DELETE_AFTER=""
                   GROUP_EXPIRES_IN=""; GROUP_EXPIRES_ON=""; GROUP_ON_EXPIRY=""
-                  source "${_f}"; printf '%-14s %s\n' "${_f:t:r}" "${TEMPLATE_DESCRIPTION}"
+                  source "${_f}"; printf '%-14s %s%s\n' "${_f:t:r}" "${TEMPLATE_DESCRIPTION}" \
+                      "$([[ "${_f:h}" == "${LOCAL_TEMPLATE_DIR}" ]] && print -r -- " (configs/guest_user_templates)")"
                   _exp="$(_expiry_text)"
                   if [[ -n "${_exp}" ]]; then printf '%-14s expiry: %s\n' "" "${_exp}"; fi )
             done
             exit 0 ;;
         --skip-softwarehub) SKIP_SWH=true; shift ;;
         --dry-run)          DRY_RUN=true; shift ;;
+        --keep-admin-groups) KEEP_ADMIN_GROUPS=true; shift ;;
         --expires-in)       FLAG_EXPIRES_IN="${2:?--expires-in needs a duration, e.g. 14d}"; shift 2 ;;
         --expires-on)       FLAG_EXPIRES_ON="${2:?--expires-on needs a date, e.g. 2026-12-31}"; shift 2 ;;
         --on-expiry)        FLAG_ON_EXPIRY="${2:?--on-expiry needs deactivate or delete}"; shift 2 ;;
@@ -207,12 +221,16 @@ fi
 
 # --- Template -------------------------------------------------------------------
 TEMPLATE_FILE="${TEMPLATE}"
-[[ "${TEMPLATE}" == */* || "${TEMPLATE}" == *.sh ]] || TEMPLATE_FILE="${TEMPLATE_DIR}/${TEMPLATE}.sh"
+if [[ "${TEMPLATE}" != */* && "${TEMPLATE}" != *.sh ]]; then
+    TEMPLATE_FILE="${TEMPLATE_DIR}/${TEMPLATE}.sh"
+    [[ ! -f "${LOCAL_TEMPLATE_DIR}/${TEMPLATE}.sh" ]] || TEMPLATE_FILE="${LOCAL_TEMPLATE_DIR}/${TEMPLATE}.sh"
+fi
 if [[ ! -f "${TEMPLATE_FILE}" ]]; then
     echo "[ERROR] Template '${TEMPLATE}' not found. See --list-templates." >&2; exit 1
 fi
 TEMPLATE_DESCRIPTION=""
 GUEST_GROUP=""
+GUEST_PREFIX="guestuser_"
 OCP_CLUSTER_ROLE=""
 EDIT_NAMESPACE_VARS=()
 EDIT_NAMESPACES=()
@@ -260,6 +278,10 @@ fi
 # Goes into object names and the admission policy's expression.
 if [[ ! "${GUEST_GROUP}" =~ '^[a-z0-9]([a-z0-9-]*[a-z0-9])?$' ]]; then
     echo "[ERROR] GUEST_GROUP in ${TEMPLATE_FILE} must be lowercase letters, digits and dashes." >&2; exit 1
+fi
+# New guests are named <prefix><4 hex digits>; also used in OpenShift and Software Hub user names.
+if [[ ! "${GUEST_PREFIX}" =~ '^[a-z][a-z0-9_.-]*$' ]]; then
+    echo "[ERROR] GUEST_PREFIX in ${TEMPLATE_FILE} must start with a lowercase letter, then letters, digits, _ . or -." >&2; exit 1
 fi
 if [[ -n "${SWH_ROLE_NAME}" ]] && (( ${#SWH_PERMISSIONS} == 0 )) && [[ -z "${SWH_BASE_ROLE}" ]]; then
     echo "[ERROR] ${TEMPLATE_FILE}: SWH_ROLE_NAME needs SWH_PERMISSIONS or SWH_BASE_ROLE." >&2; exit 1
@@ -328,6 +350,85 @@ if [[ -n "${EXPIRES_IN}${EXPIRES_ON}" ]] && (( COUNT > 0 )); then
 fi
 if group_limit_applies; then
     tla_preflight_set group "${GROUP_EXPIRES_IN}" "${GROUP_EXPIRES_ON}" "${GROUP_ON_EXPIRY}" "" false "${GUEST_GROUP}"
+fi
+
+# --- Software Hub dynamic groups that give Administrator ------------------------------
+# Such a group takes guests in at their first browser login, on top of the
+# template's role (API sign-ins don't show this). Each of its "all of" rules gets
+# userName not match <prefix>, before any guest can log in. usermgmt compares
+# case-insensitively and "not match" means "doesn't contain", so an existing
+# exclusion that is part of the prefix (e.g. "guest" for guestuser_) already
+# covers the guests. Stops the run when a group can't be fixed.
+swh_exclude_guests_from_admin_groups() {
+    local value="${GUEST_PREFIX%_}" excl offset=0 page g name rule rid failed=0
+    local -a groups
+    excl="$(jq -cn --arg v "${value}" '{attribute: "userName", operator: "not match", value: $v}')"
+    if ! cpdapi_login "${CPD_URL}" "${CPD_USERNAME}" password "${CPD_PASSWORD}"; then
+        echo "[ERROR] Could not get a Software Hub token for ${CPD_USERNAME} at ${CPD_URL}, so its dynamic groups can't be checked." >&2
+        _admin_groups_unchecked
+        return
+    fi
+    while true; do
+        cpdapi GET "/usermgmt/v4/groups?offset=${offset}&limit=100"
+        if [[ "${API_CODE}" != 200 ]]; then
+            echo "[ERROR] Listing Software Hub groups failed (HTTP ${API_CODE})." >&2
+            _admin_groups_unchecked
+            return
+        fi
+        page="${API_BODY}"
+        groups+=(${(f)"$(print -r -- "${page}" | jq -r '.results[]? | select(any(.roles[]?; .role_id == "zen_administrator_role")) | "\(.group_id)|\(.name)"')"})
+        (( $(print -r -- "${page}" | jq '.results | length') < 100 )) && break
+        (( offset += 100 ))
+    done
+    for g in "${groups[@]}"; do
+        name="${g#*|}"
+        cpdapi GET "/usermgmt/v2/groups/${g%%|*}/membership_rules"
+        if [[ "${API_CODE}" != 200 ]]; then
+            echo "[ERROR] Reading the rule of dynamic group '${name}' failed (HTTP ${API_CODE})." >&2
+            (( ++failed )); continue
+        fi
+        for rule in ${(f)"$(print -r -- "${API_BODY}" | jq -c --arg p "${value:l}" '.results[]? | select(has("rules"))
+                | select([.rules[] | select(.attribute == "userName" and .operator == "not match")
+                    | (.value // "" | ascii_downcase) | . as $v | $v != "" and ($p | contains($v))] | any | not)')"}; do
+            rid="$(jq -r '.rule_id // empty' <<< "${rule}")"
+            if [[ "${KEEP_ADMIN_GROUPS}" == true ]]; then
+                echo "[WARN] Dynamic group '${name}' gives Administrator and doesn't exclude guests (--keep-admin-groups). Add this to its rule:"
+                echo "       ${excl}"
+            elif [[ "$(jq -r '.logical_operator' <<< "${rule}")" != and ]]; then
+                echo "[ERROR] Dynamic group '${name}' gives Administrator with an \"any of\" rule, which can't exclude" >&2
+                echo "        guests. Change it to \"all of\" (or drop it), or re-run with --keep-admin-groups." >&2
+                (( ++failed ))
+            elif [[ -z "${rid}" ]]; then
+                echo "[ERROR] Dynamic group '${name}': its rule has no rule_id, so it can't be updated." >&2
+                (( ++failed ))
+            elif [[ "${DRY_RUN}" == true ]]; then
+                echo "[INFO] Would add userName not match \"${value}\" to dynamic group '${name}' (Administrator)."
+            else
+                cpdapi PUT "/usermgmt/v2/groups/membership_rules/${rid}" \
+                    "$(jq -c --argjson e "${excl}" '{attribute_rules: {logical_operator, rules: ([.rules[] | {attribute, operator, value}] + [$e])}}' <<< "${rule}")"
+                if [[ "${API_CODE}" == 2* ]]; then
+                    echo "[INFO] Dynamic group '${name}' (Administrator) now excludes ${value}* users."
+                else
+                    echo "[ERROR] Adding the guest exclusion to dynamic group '${name}' failed (HTTP ${API_CODE}): ${API_BODY}" >&2
+                    (( ++failed ))
+                fi
+            fi
+        done
+    done
+    (( failed == 0 )) || _admin_groups_unchecked
+}
+# Stops the run, or with --keep-admin-groups (which only ever warns) goes on.
+_admin_groups_unchecked() {
+    if [[ "${KEEP_ADMIN_GROUPS}" == true ]]; then
+        echo "[WARN] Going on without that check (--keep-admin-groups): guests may get Administrator through a dynamic group."
+        return 0
+    fi
+    echo "[ERROR] Guests could get Administrator through a dynamic group; stopped before any change." >&2
+    echo "        --keep-admin-groups goes on with a warning instead." >&2
+    return 1
+}
+if [[ "${SKIP_SWH}" != true && -n "${SWH_ROLE_NAME}" ]]; then
+    swh_exclude_guests_from_admin_groups || exit 1
 fi
 
 if [[ -n "${OCP_CLUSTER_ROLE}" ]]; then
@@ -622,11 +723,11 @@ unset _hint
 echo "[INFO] OpenShift access for '${GUEST_GROUP}' ready."
 
 # --- New accounts ---------------------------------------------------------------
-# Every guest made so far, of any template, so set_htpasswd_users.sh keeps treating
+# Every guest made so far, of any template and name prefix, so set_htpasswd_users.sh keeps treating
 # them as listed. Only this template's group gets its Software Hub access below.
 ALL_GUESTS=()
 if [[ -f "${CREDENTIALS_FILE}" ]]; then
-    ALL_GUESTS=(${(f)"$(awk -F: -v p="${GUEST_PREFIX}" 'index($1, p) == 1 {print $1}' "${CREDENTIALS_FILE}")"})
+    ALL_GUESTS=(${(f)"$(awk -F: '$1 != "" && $1 !~ /^#/ {print $1}' "${CREDENTIALS_FILE}")"})
 fi
 GUESTS=(${(f)"$(oc get group "${GUEST_GROUP}" -o json 2>/dev/null | jq -r '.users[]?' || true)"})
 
@@ -687,18 +788,6 @@ swh_setup() {
     else
         echo "[WARN] Could not read the permission list (HTTP ${API_CODE}); template permissions not checked."
     fi
-    # A dynamic group with Administrator takes guests in at their first browser
-    # login, on top of the template's role. API sign-ins don't show this.
-    local g
-    cpdapi GET "/usermgmt/v4/groups?offset=0&limit=100"
-    for g in ${(f)"$(print -r -- "${API_BODY}" | jq -r '.results[]? | select(any(.roles[]?; .role_id == "zen_administrator_role")) | "\(.group_id)|\(.name)"')"}; do
-        cpdapi GET "/usermgmt/v2/groups/${g%%|*}/membership_rules"
-        if print -r -- "${API_BODY}" | jq -e --arg p "${GUEST_PREFIX%_}" 'any(.results[]?; has("rules")
-                and (any(.rules[]; .attribute == "userName" and .operator == "not match" and .value == $p) | not))' >/dev/null; then
-            echo "[WARN] Dynamic group '${g#*|}' gives Administrator and doesn't exclude guests. Add this to its rule:"
-            echo "       {\"attribute\": \"userName\", \"operator\": \"not match\", \"value\": \"${GUEST_PREFIX%_}\"}"
-        fi
-    done
     if jq -e 'index("manage_vaults_and_secrets")' <<< "${wanted}" >/dev/null; then
         echo "[WARN] Role '${SWH_ROLE_NAME}' has manage_vaults_and_secrets, so its users can see all vault secrets."
     fi
@@ -816,6 +905,16 @@ if [[ "${SKIP_SWH}" != true && -n "${SWH_ROLE_NAME}" ]]; then
     tla_guard_users SWH_GUESTS
     if swh_setup; then
         SWH_STATUS="done"
+        # The guests' records were made before they existed in Software Hub;
+        # read their access again so the records list it (an expiry reads it
+        # again anyway before taking it away).
+        if [[ "${DRY_RUN}" != true && -n "${EXPIRES_IN}${EXPIRES_ON}" ]]; then
+            for _u in "${NEW_GUESTS[@]}"; do
+                tla_cli refresh "${_u}" --kind user >/dev/null \
+                    || echo "[WARN] ${_u}: re-reading its access for the time-limit record failed (refresh it with manage_time_limited_access.sh refresh ${_u})."
+            done
+            unset _u
+        fi
     else
         SWH_STATUS="FAILED"
     fi

@@ -1,8 +1,9 @@
 # Guest admin: as close to admin as the cluster allows without reading its
 # existing Secrets. Use with: create_guest_admin_users.sh --template guest-admin
 #
-# Copy this file to make a template; every setting is explained here. Pass a
-# copy kept elsewhere by its path. Re-running the script with an edited template
+# Copy this file to make a template; every setting is explained here. Put your
+# copy in configs/guest_user_templates/ (not committed) and use it by name, or
+# pass a copy kept elsewhere by its path. Re-running the script with an edited template
 # updates the group's access, including taking away what was removed.
 
 TEMPLATE_DESCRIPTION="Read the whole cluster, edit all installed software, admin of Kubecost UI and Software Hub (no vault management)"
@@ -10,6 +11,10 @@ TEMPLATE_DESCRIPTION="Read the whole cluster, edit all installed software, admin
 # Group in OpenShift and in Software Hub. Lowercase letters, digits and dashes.
 # Each template needs its own.
 GUEST_GROUP="guest-admins"
+
+# New guests are named <GUEST_PREFIX><4 hex digits>, e.g. guestuser_8a3e. Starts
+# with a lowercase letter, then letters, digits, _ . or -. Default guestuser_.
+GUEST_PREFIX="guestuser_"
 
 # ClusterRole bound cluster-wide; empty for none. A role that can read Secrets is
 # refused, which rules out cluster-admin, admin and edit.

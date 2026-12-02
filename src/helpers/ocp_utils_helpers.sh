@@ -418,8 +418,40 @@ _tla_env() {   # <command...>
 }
 
 # Runs tla.py with these arguments, with its local copy in tla_mirror_dir.
+# Recording an end date ('set' without --no-expiry) first makes sure the watcher
+# that acts on it is installed (tla_ensure_watcher).
 tla_cli() {   # <tla.py arguments...>
+    if [[ "${1:-}" == set ]] && ! (( ${@[(Ie)--no-expiry]} || ${@[(Ie)--dry-run]} )); then
+        tla_ensure_watcher
+    fi
     _tla_env python3 -I "$(tla_engine_py)" "$@"
+}
+
+# End dates only take effect when the watcher (CronJob tla-sweeper in
+# TLA_NAMESPACE) runs, so a run that records one installs it when it's missing,
+# once per run, with the default schedule (install_watcher.zsh, the same as
+# 'manage_time_limited_access.sh install-watcher'). One that exists is left as
+# it is, suspended or not (the engine warns about a suspended one); re-running
+# install-watcher updates it. TLA_AUTO_WATCHER=false turns this off, leaving
+# only the engine's warning. Never stops the caller: a failed install is a
+# [WARN] with the command to run.
+tla_ensure_watcher() {
+    [[ -z "${_TLA_WATCHER_ENSURED:-}" ]] || return 0
+    _TLA_WATCHER_ENSURED=1
+    [[ "${TLA_AUTO_WATCHER:-true}" == true ]] || return 0
+    local ns="${TLA_NAMESPACE:-time-limited-access}" found
+    if ! found="$(oc get cronjob tla-sweeper -n "${ns}" --ignore-not-found -o name 2>&1)"; then
+        echo "[WARN] Could not check for the time-limit watcher (CronJob ${ns}/tla-sweeper): ${found%%$'\n'*}" >&2
+        return 0
+    fi
+    [[ -z "${found}" ]] || return 0
+    echo "[INFO] No time-limit watcher on this cluster; installing it so end dates are acted on (TLA_AUTO_WATCHER=false skips this)." >&2
+    if ! ( _tla_env zsh -c 'set -euo pipefail; source "$1"; tla_watcher_install' tla-ensure-watcher \
+            "${TLA_WATCHER_INSTALLER:-${_CP4D_REPO_ROOT}/src/utilities/time_limited_access_utils/engine/install_watcher.zsh}" ) >&2; then
+        echo "[WARN] Installing the watcher failed, so nothing acts on end dates yet. Install it with:" >&2
+        echo "       src/utilities/time_limited_access_utils/manage_time_limited_access.sh install-watcher" >&2
+    fi
+    return 0
 }
 
 # Says the records can't be read. Stops the script (exit 1) unless --soft is

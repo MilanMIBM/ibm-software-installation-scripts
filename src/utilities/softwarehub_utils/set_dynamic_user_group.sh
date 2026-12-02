@@ -43,6 +43,10 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 # its attributes are empty and members drop out at their next login.
 # Plan: .claude/plans/softwarehub-dynamic-user-groups-plan.md
 #
+# Updating an existing group keeps its userName "not match" conditions (with an
+# "all of" rule), so guest exclusions added by create_guest_admin_users.sh, e.g.
+# userName not match "guestuser", survive a re-run. --drop-exclusions doesn't.
+#
 # Needs a cluster-admin oc login (OC_LOGIN) and CPD_URL / CPD_USERNAME /
 # CPD_PASSWORD from cpd_instance_details.sh (3.3.1_get_instance_creds.sh).
 # Safe to re-run.
@@ -63,6 +67,7 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 #   --rule=<attr>:<op>:<value>    raw rule; op is equal, "not equal", match, "not match" (repeatable)
 #   --match=all|any           all conditions (default) or any of them
 #   --role=<id or name>       Software Hub role for the group (repeatable, default zen_administrator_role)
+#   --drop-exclusions         don't keep the group's existing userName "not match" conditions (see below)
 #   --check-user=<username>   show the user's provider attributes and which dynamic groups match; no changes
 #   --status                  provider, extension, UI attributes and all dynamic groups; no changes
 #   --provider-only           install/update the attribute provider only
@@ -93,6 +98,7 @@ ACTION="apply"
 DRY_RUN=false
 CLUSTER_ROLES=() NAMESPACE_ROLES=() OCP_GROUPS=() RAW_RULES=() ROLES=()
 CHECK_USER=""
+DROP_EXCLUSIONS=false
 
 for _arg in "$@"; do
     case "${_arg}" in
@@ -112,6 +118,7 @@ for _arg in "$@"; do
         --remove-group)     ACTION="remove-group" ;;
         --uninstall)        ACTION="uninstall" ;;
         --dry-run|--preview=true) DRY_RUN=true ;;
+        --drop-exclusions)  DROP_EXCLUSIONS=true ;;
         -h|--help)          sed -n '/^# Creates or updates/,/^# --- Edit these/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
         *) echo "[ERROR] Unknown argument: ${_arg} (see --help)" >&2; exit 1 ;;
     esac
@@ -526,6 +533,24 @@ apply_group() {
     fi
     rule_id="$(print -r -- "${rules_json}" | python3 -c 'import json,sys; r=[r for r in json.load(sys.stdin)["results"] if "rules" in r]; print(r[0]["rule_id"] if r else "")')"
     current_rule="$(print -r -- "${rules_json}" | python3 -c 'import json,sys; r=[r for r in json.load(sys.stdin)["results"] if "rules" in r]; print(json.dumps({"logical_operator": r[0]["logical_operator"], "rules": r[0]["rules"]}, sort_keys=True) if r else "")')"
+    # Exclusions on the group (userName not match ...) stay, unless --drop-exclusions.
+    if [[ -n "${current_rule}" && "${DROP_EXCLUSIONS}" != true ]]; then
+        rule="$(python3 -c '
+import json, sys
+new, cur = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+keep = [x for x in cur["rules"] if x.get("attribute") == "userName" and x.get("operator") == "not match"]
+have = {(x["attribute"], x["operator"], x["value"].lower()) for x in new["rules"]}
+add = [{"attribute": x["attribute"], "operator": x["operator"], "value": x["value"]} for x in keep
+       if (x["attribute"], x["operator"], x["value"].lower()) not in have]
+if add and new["logical_operator"] != "and":
+    print("[WARN] --match=any: the existing exclusion(s) " + ", ".join(repr(x["value"]) for x in add)
+          + " are dropped (an \"any of\" rule cannot exclude anyone).", file=sys.stderr)
+    add = []
+for x in add:
+    print("[INFO] Keeping the existing condition userName not match \"%s\" (--drop-exclusions drops it)" % x["value"], file=sys.stderr)
+new["rules"] += add
+print(json.dumps(new))' "${rule}" "${current_rule}")"
+    fi
     if [[ "${current_rule}" == "$(print -r -- "${rule}" | python3 -c 'import json,sys; print(json.dumps(json.load(sys.stdin), sort_keys=True))')" ]]; then
         echo "[INFO] Membership rule is up to date"
         return
