@@ -1318,6 +1318,25 @@ default_install_runner_settings = [
     {"key": "INSTALL_RUNNER_SWHCC_MEMORY_LIMIT", "value": "4Gi"},
 ]
 
+# The 2.2 prerequisite operators' channel / version / upgrade settings
+# (src/helpers/prereq_operator_versions.sh). Blank = the scripts' default, which the
+# placeholder names; cpd_vars.sh then keeps the line commented out.
+default_prereq_operator_settings = [
+    {"key": "PREREQ_OPERATORS_UPGRADE", "value": "", "placeholder": "false: older installs are left as they are (true | force)"},
+    {"key": "RHOAI_OPERATOR_CHANNEL", "value": "", "placeholder": "version_catalog.json (5.4.0: stable-3.5)"},
+    {"key": "RHOAI_OPERATOR_VERSION", "value": "", "placeholder": "version_catalog.json (5.4.0: 3.5.4); latest = no pin"},
+    {"key": "RHOAI_OPERATOR_UPGRADE", "value": "", "placeholder": "PREREQ_OPERATORS_UPGRADE (false | true | force)"},
+    {"key": "NFD_OPERATOR_CHANNEL", "value": "", "placeholder": "the catalog's default channel"},
+    {"key": "NFD_OPERATOR_VERSION", "value": "", "placeholder": "no pin: the channel's newest"},
+    {"key": "NFD_OPERATOR_UPGRADE", "value": "", "placeholder": "PREREQ_OPERATORS_UPGRADE (false | true | force)"},
+    {"key": "GPU_OPERATOR_CHANNEL", "value": "", "placeholder": "the catalog's default channel"},
+    {"key": "GPU_OPERATOR_VERSION", "value": "", "placeholder": "no pin: the channel's newest"},
+    {"key": "GPU_OPERATOR_UPGRADE", "value": "", "placeholder": "PREREQ_OPERATORS_UPGRADE (false | true | force)"},
+    {"key": "SERVICE_MESH_OPERATOR_CHANNEL", "value": "", "placeholder": "the catalog's default channel"},
+    {"key": "SERVICE_MESH_OPERATOR_VERSION", "value": "", "placeholder": "no pin: the channel's newest"},
+    {"key": "SERVICE_MESH_OPERATOR_UPGRADE", "value": "", "placeholder": "PREREQ_OPERATORS_UPGRADE (false | true | force)"},
+]
+
 ibm_container_registry_domains = [
     "icr.io/<namespace>",  # global with user's endspace
     "icr.io",  # global

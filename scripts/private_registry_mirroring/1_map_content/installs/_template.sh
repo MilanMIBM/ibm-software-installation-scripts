@@ -15,7 +15,8 @@
 # helpers; stdout/stderr are free for messages:
 #
 #   preg_emit_image    <source ref> <component> [install|shared]
-#   preg_emit_operator <catalog> <package> <channel|""> <component>   (always shared)
+#   preg_emit_operator <catalog> <package> <channel|""> <component> [min version]   (always shared;
+#                      a min version mirrors it and every newer bundle of the channel, not just the head)
 #   preg_emit_chart    <oci://… | https repo URL> <chart> <version> <component> [install|shared]
 #   preg_emit_file     <url> <dest under <path>/files/> <component>
 #   preg_emit_native   <handler> <summary> [extra JSON members]  (a download hook

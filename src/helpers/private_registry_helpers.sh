@@ -739,9 +739,11 @@ preg_emit_image() {
     print -r -- "{\"kind\":\"image\",\"source\":$(_preg_json "$1"),\"component\":$(_preg_json "${2:-}"),\"scope\":$(_preg_json "${3:-install}")}" >&3
 }
 
-# preg_emit_operator <catalog> <package> <channel|""> <component>   (always shared)
+# preg_emit_operator <catalog> <package> <channel|""> <component> [min version]   (always shared)
+# A min version (needs a channel) mirrors that bundle and every newer one in the
+# channel (oc-mirror minVersion); without one, oc-mirror takes the channel head only.
 preg_emit_operator() {
-    print -r -- "{\"kind\":\"operator\",\"catalog\":$(_preg_json "$1"),\"package\":$(_preg_json "$2"),\"channel\":$(_preg_json "${3:-}"),\"component\":$(_preg_json "${4:-}"),\"scope\":\"shared\"}" >&3
+    print -r -- "{\"kind\":\"operator\",\"catalog\":$(_preg_json "$1"),\"package\":$(_preg_json "$2"),\"channel\":$(_preg_json "${3:-}"),\"component\":$(_preg_json "${4:-}")${5:+,\"min_version\":$(_preg_json "${5#v}")},\"scope\":\"shared\"}" >&3
 }
 
 # preg_emit_chart <source: oci://... | https repo URL> <chart> <version> <component> [install|shared]

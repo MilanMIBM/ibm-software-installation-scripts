@@ -548,7 +548,7 @@ NOTEBOOK_DRIVER = textwrap.dedent("""\
         defs["re"] = re
     outputs, values = module.app.run(defs=defs)
     wanted = {}
-    for key in ("admin_password_input", "install_run_mode_select", "install_runner_settings"):
+    for key in ("admin_password_input", "install_run_mode_select", "install_runner_settings", "prereq_operator_settings"):
         if key in values:
             wanted[key] = getattr(values[key], "value", values[key])
     print("RESULT=" + json.dumps({"saved": any("Saved to" in str(getattr(o, "text", "")) for o in outputs),
@@ -832,6 +832,61 @@ class TestRunnerNotebook:
 
         assert {r["key"]: r["value"] for r in default_install_runner_settings} == RUNNER_KNOBS
         assert [r["key"] for r in default_install_runner_settings] == list(RUNNER_KNOBS)
+
+
+PREREQ_KNOBS = {
+    "PREREQ_OPERATORS_UPGRADE": "false",
+    **{f"{op}_OPERATOR_{kind}": "" for op in ("RHOAI", "NFD", "GPU", "SERVICE_MESH")
+       for kind in ("CHANNEL", "VERSION", "UPGRADE")},
+}
+
+
+def prereq_key(line):
+    return line.split("export ", 1)[-1].split("=", 1)[0] in PREREQ_KNOBS
+
+
+class TestPrereqOperatorSettings:
+    """The 2.2 operators' channel / version / upgrade settings: notebook table -> cpd_vars.sh."""
+
+    def test_default_is_every_setting_commented(self):
+        text = render_cpd_vars()
+        assert not [line for line in lines_of(text, "export ") if prereq_key(line)]
+        commented = [line for line in lines_of(text, "# export ") if prereq_key(line)]
+        assert commented == [f'# export {k}="{v}"' for k, v in PREREQ_KNOBS.items()]
+        # One blank line before the next section, as before.
+        assert '# export SERVICE_MESH_OPERATOR_UPGRADE=""\n\n# ----' in text
+
+    def test_set_values_are_exported_trimmed_and_sourced(self, tmp_path):
+        text = render_cpd_vars(prereq_operator_settings={
+            "RHOAI_OPERATOR_VERSION": " 3.5.4 ", "PREREQ_OPERATORS_UPGRADE": "true", "GPU_OPERATOR_CHANNEL": None})
+        assert [line for line in lines_of(text, "export ") if prereq_key(line)] == [
+            'export PREREQ_OPERATORS_UPGRADE="true"', 'export RHOAI_OPERATOR_VERSION="3.5.4"']
+        path = tmp_path / "cpd_vars.sh"
+        path.write_text(text)
+        done = subprocess.run(
+            ["zsh", "-c", 'source "$1" >/dev/null 2>&1; print -r -- "$RHOAI_OPERATOR_VERSION $PREREQ_OPERATORS_UPGRADE ${GPU_OPERATOR_CHANNEL:-unset}"', "x", str(path)],
+            capture_output=True, text=True, env={"PATH": os.environ["PATH"], "HOME": str(tmp_path)}, check=False)
+        assert done.stdout.strip() == "3.5.4 true unset"
+
+    def test_the_notebook_defaults_match_the_template(self):
+        from helpers.cp4d_id_options_templates import default_prereq_operator_settings
+
+        assert [r["key"] for r in default_prereq_operator_settings] == list(PREREQ_KNOBS)
+        assert all(r["value"] == "" and r["placeholder"] for r in default_prereq_operator_settings)
+
+    def test_the_table_starts_from_the_saved_file(self, nb_sb):
+        shutil.rmtree(nb_sb.repo / "configs", ignore_errors=True)
+        saved = nb_sb.write_config("cpd", cluster="alpha", text=(
+            f'export OCP_URL="{URL_A}"\nexport RHOAI_OPERATOR_VERSION="3.5.4"\n'
+            '# export NFD_OPERATOR_CHANNEL="stable"\nexport PREREQ_OPERATORS_UPGRADE=force\n'))
+        result = run_notebook(nb_sb, "softwarehub_cp4d_vars_generation.py", {
+            "mcm_enable_checkbox": True, "mcm_name_input": "", "cluster_url_input": URL_A,
+            "mcm_overwrite_checkbox": False, "save_to_config_dir_button": False, "file_getter": str(saved)})
+        settings = result["values"]["prereq_operator_settings"]
+        assert list(settings) == list(PREREQ_KNOBS)
+        assert settings["RHOAI_OPERATOR_VERSION"] == "3.5.4"
+        assert settings["PREREQ_OPERATORS_UPGRADE"] == "force"
+        assert settings["NFD_OPERATOR_CHANNEL"] == ""  # commented out: stays blank
 
 
 GENERATOR_EXTRAS = [

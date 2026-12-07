@@ -36,6 +36,7 @@ def _():
         default_private_registry_setup,
         default_local_registry_setup,
         default_install_runner_settings,
+        default_prereq_operator_settings,
         default_swhub_control_center_separate_cluster,
         default_swhub_control_center_setup,
         image_group_id_records,
@@ -55,6 +56,7 @@ def _():
         cp4d_license_entitlement_id_records,
         default_install_runner_settings,
         default_local_registry_setup,
+        default_prereq_operator_settings,
         default_private_registry_setup,
         default_project_naming_conventions,
         default_swhub_control_center_separate_cluster,
@@ -427,6 +429,7 @@ def _(
     licenses_are_prod_checkbox,
     optional_images_selection_tables,
     prepare_inst_options_stack,
+    prereq_operators_stack,
     prod_license_check,
     updating_components_checkbox,
 ):
@@ -459,6 +462,9 @@ def _(
                 {"width": "60%"}
             ).center(),
             "*Include custom install options for components?* ***Optional***": prepare_inst_options_stack,
+            "*Prerequisite operator versions & upgrades* ***Optional***": prereq_operators_stack.style(
+                {"width": "60%"}
+            ).center(),
         },
         multiple=True,
     )
@@ -572,6 +578,86 @@ def _(install_run_mode_select, widget_width):
         gap=1,
     )
     return (install_runner_stack,)
+
+
+@app.cell
+def _(default_prereq_operator_settings, mcm_vars_file, sortable_kv):
+    # The 2.2 prerequisite operators' channel / version / upgrade settings. Blank keeps
+    # the scripts' default (the placeholder names it). Each field starts with the value
+    # in the selected cluster's saved file, so a save keeps what was set there.
+    prereq_operator_records = sortable_kv(
+        label="Prerequisite operator settings:",
+        value=[
+            {
+                **_row,
+                "value": mcm_nb.saved_export_value(_row["key"], mcm_vars_file())
+                or _row["value"],
+            }
+            for _row in default_prereq_operator_settings
+        ],
+        addable=False,
+        removable=False,
+        editable=True,
+        movable=False,
+    )
+    return (prereq_operator_records,)
+
+
+@app.cell
+def _(prereq_operator_records):
+    # The name the cpd_vars.sh template reads.
+    prereq_operator_settings = records_to_dict(
+        prereq_operator_records.value.get("value")
+    )
+    return (prereq_operator_settings,)
+
+
+@app.cell
+def _(prereq_operator_records, prereq_operator_settings):
+    import re as _re
+
+    # The same checks the scripts make (src/helpers/prereq_operator_versions.sh), so a
+    # typo shows here rather than at install time.
+    _bad = []
+    for _key, _val in prereq_operator_settings.items():
+        _val = str(_val or "").strip()
+        if not _val:
+            continue
+        if _key.endswith("_UPGRADE"):
+            _ok = _val.lower() in ("false", "true", "force", "yes", "no", "1", "0")
+        elif _key.endswith("_CHANNEL"):
+            _ok = bool(_re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", _val))
+        else:
+            _ok = bool(_re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.+_-]*", _val))
+        if not _ok:
+            _bad.append(f"`{_key}={_val}`")
+    prereq_operators_stack = mo.vstack(
+        [
+            mo.md(
+                "Channel, version pin and upgrade switch for the operators step 2.2 installs "
+                "(Node Feature Discovery, NVIDIA GPU, Red Hat OpenShift AI, Service Mesh). "
+                "Leave a field **blank** for the default its placeholder names. A **version** "
+                "installs exactly that CSV (Manual approval); `latest` drops OpenShift AI's "
+                "default pin. An operator already installed at an **older** version is left as "
+                "it is unless its upgrade switch is `true` (upgrade through OLM, never past the "
+                "pin) or `force` (OpenShift AI 2.x to 3.x: also past the ModelMesh / Knative "
+                "workloads that migration breaks). `PREREQ_OPERATORS_UPGRADE` sets all four; a "
+                "per-operator value wins. Nothing is ever downgraded."
+            ),
+            prereq_operator_records,
+            mo.callout(
+                mo.md(
+                    "Not valid (upgrade: `false`, `true` or `force`; channel / version: "
+                    "letters, digits and `. _ -`" + " `+`" + "): " + ", ".join(_bad)
+                ),
+                kind="danger",
+            )
+            if _bad
+            else None,
+        ],
+        gap=1,
+    )
+    return (prereq_operators_stack,)
 
 
 @app.cell

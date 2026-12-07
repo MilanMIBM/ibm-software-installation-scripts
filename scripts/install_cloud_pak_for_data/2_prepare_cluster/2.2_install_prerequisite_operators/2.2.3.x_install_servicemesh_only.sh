@@ -50,6 +50,12 @@ echo "[INFO] Installing Red Hat OpenShift Service Mesh ${SERVICE_MESH_VERSION} (
 # so an unscoped grep for "Succeeded" would be meaningless here.
 SM_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "${SM_OPERATOR}\\.")"
 
+# An older install is upgraded through OLM only with SERVICE_MESH_OPERATOR_UPGRADE /
+# PREREQ_OPERATORS_UPGRADE true|force (default: left as it is); never downgraded.
+if pov_upgrade_check service-mesh "${NAMESPACE}" "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}"; then
+  pov_upgrade "${NAMESPACE}" "${SM_OPERATOR}" "${CHANNEL}" "${POV_VERSION}" "${POV_CSV:+true}" || exit 1
+  exit 0
+fi
 # A version pin: done when Service Mesh runs the pinned CSV, or runs another one (left as it is).
 pov_pin_done "${NAMESPACE}" "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}" "${SM_PHASE}" && exit 0
 

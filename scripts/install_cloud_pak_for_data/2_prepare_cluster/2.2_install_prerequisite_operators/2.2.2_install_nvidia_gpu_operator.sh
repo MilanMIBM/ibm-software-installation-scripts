@@ -49,6 +49,13 @@ echo "  channel: ${CHANNEL}"
 # CSV phase instead, so only a genuinely healthy install is skipped.
 GPU_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "gpu-operator-certified")"
 
+# An older install is upgraded through OLM only with GPU_OPERATOR_UPGRADE /
+# PREREQ_OPERATORS_UPGRADE true|force (default: left as it is); never downgraded.
+if pov_upgrade_check gpu "${NAMESPACE}" "gpu-operator-certified" "NVIDIA GPU Operator"; then
+  # This Subscription is always Manual: it stays so.
+  pov_upgrade "${NAMESPACE}" gpu-operator-certified "${CHANNEL}" "${POV_VERSION}" true || exit 1
+  exit 0
+fi
 # A version pin: done when the operator runs the pinned CSV, or runs another one (left as it is).
 pov_pin_done "${NAMESPACE}" "gpu-operator-certified" "NVIDIA GPU Operator" "${GPU_PHASE}" && exit 0
 

@@ -39,6 +39,12 @@ TIMEOUT=300
 # own, which would make a never-installed NFD look present and skip the install.
 NFD_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "nfd")"
 
+# An older install is upgraded through OLM only with NFD_OPERATOR_UPGRADE /
+# PREREQ_OPERATORS_UPGRADE true|force (default: left as it is); never downgraded.
+if pov_upgrade_check nfd "${NAMESPACE}" "nfd" "NFD Operator"; then
+  pov_upgrade "${NAMESPACE}" nfd "${CHANNEL}" "${POV_VERSION}" "${POV_CSV:+true}" || exit 1
+  exit 0
+fi
 # A version pin: done when NFD runs the pinned CSV, or runs another one (left as it is).
 pov_pin_done "${NAMESPACE}" "nfd" "NFD Operator" "${NFD_PHASE}" && exit 0
 

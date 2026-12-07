@@ -87,26 +87,61 @@ if has prereq-operators; then
         [[ "${out}" == *"[needed]"* ]]
     }
     # The channels 2.2 installs from: the *_OPERATOR_CHANNEL overrides in cpd_vars.sh
-    # (src/helpers/prereq_operator_versions.sh) win. A version-only override still
-    # mirrors the default channel: set the channel too when they differ.
+    # (src/helpers/prereq_operator_versions.sh) win. A version pin becomes the
+    # channel's minVersion, so the pinned bundle is mirrored and not only the head.
+    # A pin with no channel to put it on mirrors the head only (warned).
+    op_min() {   # <PREFIX> <channel> [default version]: the min version to mirror, or nothing
+        local v="${(P)${:-${1}_OPERATOR_VERSION}:-}"
+        [[ "${v}" == (latest|none) ]] && return 0
+        v="${v:-${3:-}}"
+        [[ -n "${v}" ]] || return 0
+        if [[ -z "$2" ]]; then
+            preg_warn "${1}_OPERATOR_VERSION=${v} has no channel to mirror it from - set ${1}_OPERATOR_CHANNEL too; mirroring the default channel's newest bundle only."
+            return 0
+        fi
+        print -r -- "${v#v}"
+    }
     if needed gpu; then
-        preg_emit_operator redhat-operators nfd "${NFD_OPERATOR_CHANNEL:-stable}" gpu
-        preg_emit_operator certified-operators gpu-operator-certified "${GPU_OPERATOR_CHANNEL:-}" gpu
+        preg_emit_operator redhat-operators nfd "${NFD_OPERATOR_CHANNEL:-stable}" gpu \
+            "$(op_min NFD "${NFD_OPERATOR_CHANNEL:-stable}")"
+        preg_emit_operator certified-operators gpu-operator-certified "${GPU_OPERATOR_CHANNEL:-}" gpu \
+            "$(op_min GPU "${GPU_OPERATOR_CHANNEL:-}")"
     fi
     if needed rhoai; then
         # The pin 2.2.3 uses (version_catalog.json); for a release without one,
         # the old map (legacy_rhoai_channel_offline) - empty: the catalog's default.
+        # The default version pin (cpd/rhoai_version_by_release) goes with the default
+        # channel only: on another channel 2.2.3 drops it too.
+        rhoai_default_ver=""
         if [[ -n "${RHOAI_OPERATOR_CHANNEL:-}" ]]; then
             rhoai_channel="${RHOAI_OPERATOR_CHANNEL}"
-        elif ! rhoai_channel="$(vr_catalog "cpd/rhoai_channel_by_release/${REL}" 2>/dev/null)"; then
+        elif rhoai_channel="$(vr_catalog "cpd/rhoai_channel_by_release/${REL}" 2>/dev/null)"; then
+            rhoai_default_ver="$(vr_catalog "cpd/rhoai_version_by_release/${REL}" 2>/dev/null || true)"
+        else
             rhoai_channel="$(legacy_rhoai_channel_offline "${REL}")"
         fi
-        preg_emit_operator redhat-operators rhods-operator "${rhoai_channel}" rhoai
+        rhoai_min="$(op_min RHOAI "${rhoai_channel}" "${rhoai_default_ver}")"
+        preg_emit_operator redhat-operators rhods-operator "${rhoai_channel}" rhoai "${rhoai_min}"
+        # RHOAI_OPERATOR_UPGRADE / PREREQ_OPERATORS_UPGRADE true|force: 2.2.3 may take a
+        # 2.x install to 3.x - via the newest bundle of stable-2.25, then
+        # support-required-upgrade-<3.x minor> (cpd/rhoai_major_upgrade): mirror those too.
+        rhoai_up="${RHOAI_OPERATOR_UPGRADE:-${PREREQ_OPERATORS_UPGRADE:-false}}"
+        if [[ "${rhoai_up:l}" == (true|yes|1|force) ]]; then
+            if [[ "${rhoai_min:-${rhoai_channel}}" =~ '(^|-)v?([0-9]+)\.([0-9]+)' ]] && (( match[2] >= 3 )); then
+                preg_emit_operator redhat-operators rhods-operator \
+                    "$(vr_catalog cpd/rhoai_major_upgrade/channel_prefix)${match[2]}.${match[3]}" rhoai "${rhoai_min}"
+                preg_emit_operator redhat-operators rhods-operator "$(vr_catalog cpd/rhoai_major_upgrade/from_channel)" rhoai
+            elif [[ "${rhoai_channel}" != *-2.* ]]; then
+                preg_warn "RHOAI upgrade on, but channel ${rhoai_channel} names no 3.x minor - set RHOAI_OPERATOR_VERSION to mirror the 2.x -> 3.x upgrade path."
+            fi
+        fi
         autoload -Uz is-at-least
         if is-at-least 5.4.0 "${REL}"; then
-            preg_emit_operator redhat-operators servicemeshoperator3 "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai
+            preg_emit_operator redhat-operators servicemeshoperator3 "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai \
+                "$(op_min SERVICE_MESH "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}")"
         else
-            preg_emit_operator redhat-operators servicemeshoperator "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai
+            preg_emit_operator redhat-operators servicemeshoperator "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai \
+                "$(op_min SERVICE_MESH "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}")"
         fi
         # KServe (serverless mode) runs on OpenShift Serverless.
         preg_emit_operator redhat-operators serverless-operator stable rhoai

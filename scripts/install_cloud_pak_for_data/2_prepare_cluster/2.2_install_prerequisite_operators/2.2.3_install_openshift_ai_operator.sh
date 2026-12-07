@@ -77,6 +77,126 @@ RHOAI_TARGET_VERSION="${POV_TARGET_VERSION}"
 
 echo "[INFO] CP4D VERSION=${VERSION} -> RHOAI channel=${CHANNEL_VERSION}${RHOAI_PIN_CSV:+, pinned to ${RHOAI_PIN_CSV}}"
 
+# --- Upgrade of an older install (RHOAI_OPERATOR_UPGRADE / PREREQ_OPERATORS_UPGRADE) ---
+# Off by default: an older RHOAI is then left as it is. true / force upgrade it
+# through OLM to the target (the pin, else the channel's newest CSV). Within a major
+# version that is pov_upgrade on the target channel. 2.x -> 3.x is Red Hat's
+# one-way migration (cpd/rhoai_major_upgrade in version_catalog.json):
+#   preflight  OpenShift >= min_ocp_version, cert-manager operator, the catalog offers
+#              support-required-upgrade-<3.x minor>; and no workload the migration
+#              breaks - ModelMesh InferenceServices, multi-model ServingRuntimes,
+#              Knative Services while KServe serving is Managed (removing it deletes
+#              the KnativeServing RHOAI owns). force goes ahead past those, with warnings.
+#   1. below min_from_version: upgrade within from_channel first
+#   2. DSCI serviceMesh, DSC kueue / kserve serving / modelmeshserving / codeflare -> Removed
+#   3. upgrade on support-required-upgrade-<3.x minor> (one hop from 2.25.12+)
+#   4. Subscription back to the target channel; the v2 DSCI / DSC below are applied.
+# Upgrade gates that stop the DataScienceCluster afterwards are listed when it
+# does not get Ready (configmap odh-upgrade-acks).
+RHOAI_UPGRADED=false
+rhoai_upgrade() {
+  local from="${POV_INSTALLED_VERSION}" to="${RHOAI_TARGET_VERSION}" mode="${POV_UPGRADE_MODE}"
+  local target="${RHOAI_PIN_CSV:+${to}}" approval_before
+  approval_before="$(oc get subscriptions.operators.coreos.com -n "${NAMESPACE}" -o json 2>/dev/null \
+    | jq -r 'first(.items[]? | select(.spec.name == "rhods-operator") | .spec.installPlanApproval) // empty' 2>/dev/null || true)"
+
+  if (( ${from%%.*} >= ${to%%.*} )); then
+    pov_upgrade "${NAMESPACE}" rhods-operator "${CHANNEL_VERSION}" "${target}" "${RHOAI_PIN_CSV:+true}" || return 1
+    return 0
+  fi
+
+  # --- 2.x -> 3.x ---
+  local from_ch min_from prefix min_ocp up_ch ocp dsc dsci serving found
+  from_ch="$(vr_catalog cpd/rhoai_major_upgrade/from_channel)" || return 1
+  min_from="$(vr_catalog cpd/rhoai_major_upgrade/min_from_version)" || return 1
+  prefix="$(vr_catalog cpd/rhoai_major_upgrade/channel_prefix)" || return 1
+  min_ocp="$(vr_catalog cpd/rhoai_major_upgrade/min_ocp_version)" || return 1
+  up_ch="${prefix}${to%.*}"
+  echo "[INFO] RHOAI ${from} -> ${to} is a major upgrade (one-way): checking the prerequisites..."
+
+  if ! oc get packagemanifest rhods-operator -n openshift-marketplace -o json 2>/dev/null \
+      | jq -e --arg c "${up_ch}" 'any(.status.channels[]?; .name == $c)' >/dev/null 2>&1; then
+    echo "[ERROR] The catalog has no channel ${up_ch}: no supported upgrade path from RHOAI ${from} to ${to}." >&2
+    return 1
+  fi
+  ocp="$(oc get clusterversion version -o jsonpath='{.status.desired.version}' 2>/dev/null || true)"
+  if [[ -z "${ocp}" ]] || ! is-at-least "${min_ocp}" "${ocp}"; then
+    echo "[ERROR] RHOAI ${to} needs OpenShift ${min_ocp} or later (this cluster: ${ocp:-unknown})." >&2
+    return 1
+  fi
+  if ! oc get clusterserviceversions.operators.coreos.com -A --no-headers 2>/dev/null \
+      | awk '$2 ~ /^cert-manager-operator/ && $NF == "Succeeded" {f = 1} END {exit !f}'; then
+    echo "[ERROR] RHOAI ${to} needs the cert-manager Operator for Red Hat OpenShift (step 1.0) - not found Succeeded." >&2
+    return 1
+  fi
+
+  dsc="$(oc get datascienceclusters.datasciencecluster.opendatahub.io -o name 2>/dev/null | head -1 || true)"
+  dsci="$(oc get dscinitializations.dscinitialization.opendatahub.io -o name 2>/dev/null | head -1 || true)"
+  serving=""
+  [[ -n "${dsc}" ]] && serving="$(oc get "${dsc}" -o jsonpath='{.spec.components.kserve.serving.managementState}' 2>/dev/null || true)"
+  found="$({
+    oc get inferenceservices.serving.kserve.io -A -o json 2>/dev/null | jq -r '.items[]?
+      | select((.metadata.annotations // {})["serving.kserve.io/deploymentMode"] == "ModelMesh")
+      | "InferenceService \(.metadata.namespace)/\(.metadata.name) (ModelMesh - gone in 3.x)"' 2>/dev/null
+    oc get servingruntimes.serving.kserve.io -A -o json 2>/dev/null | jq -r '.items[]?
+      | select(.spec.multiModel == true)
+      | "ServingRuntime \(.metadata.namespace)/\(.metadata.name) (multi-model - gone in 3.x)"' 2>/dev/null
+    if [[ "${serving}" == "Managed" ]]; then
+      oc get services.serving.knative.dev -A --no-headers 2>/dev/null \
+        | awk '{print "Knative Service " $1 "/" $2 " (KServe serving goes to Removed, which deletes the KnativeServing RHOAI owns)"}'
+    fi
+  } || true)"
+  if [[ -n "${found}" ]]; then
+    if [[ "${mode}" == "force" ]]; then
+      print -r -- "${found}" | sed 's/^/[WARN] Broken by the upgrade: /' >&2
+      echo "[WARN] RHOAI_OPERATOR_UPGRADE=force - going ahead anyway." >&2
+    else
+      print -r -- "${found}" | sed 's/^/[ERROR] Blocks the upgrade: /' >&2
+      echo "[ERROR] Move or delete these first (recreate a KnativeServing afterwards if other apps need it)," >&2
+      echo "[ERROR] or set RHOAI_OPERATOR_UPGRADE=force (--rhoai-operator-upgrade=force) to go ahead anyway." >&2
+      return 1
+    fi
+  fi
+
+  # 1. Up to the release the major upgrade starts from.
+  if _pov_ver_lt "${from}" "${min_from}"; then
+    echo "[INFO] RHOAI ${from} is below ${min_from}: upgrading on ${from_ch} first."
+    pov_upgrade "${NAMESPACE}" rhods-operator "${from_ch}" "" true || return 1
+    from="$(oc get clusterserviceversions.operators.coreos.com -n "${NAMESPACE}" \
+      "$(pov_installed_csv "${NAMESPACE}" "rhods-operator")" -o jsonpath='{.spec.version}' 2>/dev/null || true)"
+    if [[ -z "${from}" ]] || _pov_ver_lt "${from}" "${min_from}"; then
+      echo "[ERROR] RHOAI is at ${from:-unknown} after upgrading on ${from_ch}; ${up_ch} needs ${min_from} or later." >&2
+      return 1
+    fi
+  fi
+
+  # 2. What 3.x no longer has, or needs off before it starts.
+  if [[ -n "${dsci}" ]]; then
+    echo "[INFO] ${dsci}: serviceMesh -> Removed"
+    oc patch "${dsci}" --type merge -p '{"spec":{"serviceMesh":{"managementState":"Removed"}}}' >/dev/null || return 1
+  fi
+  if [[ -n "${dsc}" ]]; then
+    echo "[INFO] ${dsc}: kueue, kserve serving, modelmeshserving, codeflare -> Removed"
+    oc patch "${dsc}" --type merge -p '{"spec":{"components":{"kueue":{"managementState":"Removed"},"kserve":{"serving":{"managementState":"Removed"}},"modelmeshserving":{"managementState":"Removed"},"codeflare":{"managementState":"Removed"}}}}' >/dev/null || return 1
+  fi
+
+  # 3. The major hop.
+  pov_upgrade "${NAMESPACE}" rhods-operator "${up_ch}" "${target}" true || return 1
+
+  # 4. Back to the channel this script installs from (the CSV is an entry of it).
+  cp4d_reconcile_subscription_channel "${NAMESPACE}" "rhods-operator" "${CHANNEL_VERSION}" >/dev/null \
+    || echo "[WARN] RHOAI stays on ${up_ch}: its CSV is not in ${CHANNEL_VERSION}." >&2
+  if [[ -z "${RHOAI_PIN_CSV}" && "${approval_before:-Automatic}" == "Automatic" ]]; then
+    oc patch subscriptions.operators.coreos.com rhods-operator -n "${NAMESPACE}" --type merge \
+      -p '{"spec":{"installPlanApproval":"Automatic"}}' >/dev/null 2>&1 || true
+  fi
+  echo "[INFO] RHOAI operator upgraded to ${to}; the 3.x DSCInitialization / DataScienceCluster follow."
+}
+if pov_upgrade_check rhoai "${NAMESPACE}" "rhods-operator" "Red Hat OpenShift AI"; then
+  rhoai_upgrade || { echo "[ERROR] RHOAI upgrade failed; the operator keeps running its current CSV." >&2; exit 1; }
+  RHOAI_UPGRADED=true
+fi
+
 # --- Existing-install handling -------------------------------------------------
 # Three outcomes are possible when RHOAI is already present:
 #   1. already on the target channel and healthy  -> nothing to do, skip
@@ -101,7 +221,8 @@ if [[ "${RHOAI_CSV_PHASE}" == "Succeeded" ]]; then
     DSC_READY="True"
   fi
 
-  if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" && -n "${RHOAI_PIN_CSV}" ]]; then
+  # Just upgraded: go on, so the DSCInitialization / DataScienceCluster get this script's spec.
+  if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" && -n "${RHOAI_PIN_CSV}" && "${RHOAI_UPGRADED}" != "true" ]]; then
     # A version pin: the installed CSV either is the pin, or is left as it is.
     if pov_pin_conflict "${NAMESPACE}" "rhods-operator" "Red Hat OpenShift AI"; then
       exit 0
@@ -109,7 +230,7 @@ if [[ "${RHOAI_CSV_PHASE}" == "Succeeded" ]]; then
     echo "[INFO] RHOAI already installed at ${RHOAI_PIN_CSV} and ${HEALTHY_DESC}, skipping."
     exit 0
   fi
-  if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" ]]; then
+  if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" && "${RHOAI_UPGRADED}" != "true" ]]; then
     # A different channel family (stable -> fast) or major version is not an
     # in-place upgrade OLM can roll, so the helper fails. RHOAI is healthy, so
     # leave it on its channel and let the rest of the install carry on.
@@ -218,8 +339,12 @@ else
   SM_CSV_PHASE="$(cp4d_csv_phase openshift-operators "${SM_OPERATOR}\\.")"
 
   if [[ "${SM_CSV_PHASE}" == "Succeeded" ]]; then
-    pov_pin_conflict openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}" || true
-    echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator already installed, skipping."
+    if pov_upgrade_check service-mesh openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}"; then
+      pov_upgrade openshift-operators "${SM_OPERATOR}" "${SM_CHANNEL}" "${POV_VERSION}" "${POV_CSV:+true}" || exit 1
+    else
+      pov_pin_conflict openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}" || true
+      echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator already installed, skipping."
+    fi
   elif pov_pin_conflict openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}"; then
     :
   else
@@ -421,6 +546,15 @@ done
 if [[ "${DSC_PHASE:-}" != "Ready" ]]; then
   echo "[ERROR] DataScienceCluster did not reach Ready phase." >&2
   oc get datasciencecluster default-dsc
+  # RHOAI 3.x holds the DSC (reason AdminAckRequired) until every upgrade gate is acknowledged.
+  GATES="$(oc get configmap odh-upgrade-acks -n "${NAMESPACE}" -o json 2>/dev/null \
+    | jq -r '(.data // {}) | to_entries[] | select(.value != "true") | "  \(.key): \(.value)"' 2>/dev/null || true)"
+  if [[ -n "${GATES}" ]]; then
+    echo "[ERROR] Upgrade gates not acknowledged (configmap ${NAMESPACE}/odh-upgrade-acks):" >&2
+    print -r -- "${GATES}" >&2
+    echo "[ERROR] Remove what each names (or set its key to \"true\" to accept it), then let the DSC re-check:" >&2
+    echo "[ERROR]   oc annotate datasciencecluster default-dsc reconcile.trigger/at=\$(date +%s) --overwrite" >&2
+  fi
   exit 1
 fi
 echo "DataScienceCluster is Ready."

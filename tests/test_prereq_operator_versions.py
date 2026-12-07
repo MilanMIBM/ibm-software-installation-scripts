@@ -218,3 +218,123 @@ def test_rhoai_script_has_v2_manifests_for_3x():
 @pytest.mark.parametrize("script", sorted(p.name for p in PREREQ_DIR.glob("2.2*.sh")))
 def test_prereq_scripts_parse(script):
     subprocess.run(["zsh", "-n", str(PREREQ_DIR / script)], check=True)
+
+
+# --- air-gap mirroring: pins become oc-mirror minVersion ---------------------------------------------
+
+def test_emit_operator_adds_min_version_only_when_given():
+    script = (f"source {REPO}/src/helpers/common_helpers.sh; source {REPO}/src/helpers/private_registry_helpers.sh\n"
+              "preg_emit_operator redhat-operators rhods-operator stable-3.5 rhoai v3.5.4 3>&1\n"
+              "preg_emit_operator redhat-operators nfd stable gpu '' 3>&1")
+    out = subprocess.run(["zsh", "-fc", script], capture_output=True, text=True, timeout=30).stdout.splitlines()
+    assert json.loads(out[0])["min_version"] == "3.5.4"
+    assert "min_version" not in json.loads(out[1])
+
+
+def test_engine_writes_the_lowest_min_version_per_channel(tmp_path):
+    def inv(name, *entries):
+        f = tmp_path / name
+        f.write_text("".join(json.dumps({"kind": "operator", "scope": "shared", **e}) + "\n" for e in entries))
+        return str(f)
+    rhoai = {"catalog": "redhat-operators", "package": "rhods-operator", "channel": "stable-3.5"}
+    cfg = {"ocp_minor": "4.20", "installs": [
+        {"id": "cpd", "path": "cpd", "inventory": inv("a.jsonl", {**rhoai, "min_version": "3.5.10"},
+                                                      {"catalog": "redhat-operators", "package": "nfd",
+                                                       "channel": "stable"})},
+        {"id": "x", "path": "x", "inventory": inv("b.jsonl", {**rhoai, "min_version": "3.5.4"})}]}
+    (tmp_path / "cfg.json").write_text(json.dumps(cfg))
+    ws = tmp_path / "ws"
+    (ws / "inventory").mkdir(parents=True)
+    subprocess.run(["python3", str(REPO / "src/helpers/registry_mirror_engine.py"), "build", "--workspace", str(ws),
+                    "--config", str(tmp_path / "cfg.json")], check=True, capture_output=True, text=True, timeout=60)
+    isc = yaml.safe_load(next(ws.rglob("imageset-config.yaml")).read_text())
+    pkgs = {p["name"]: p for c in isc["mirror"]["operators"] for p in c["packages"]}
+    assert pkgs["rhods-operator"]["channels"] == [{"name": "stable-3.5", "minVersion": "3.5.4"}]
+    assert pkgs["nfd"]["channels"] == [{"name": "stable"}]
+
+
+# --- upgrades of an older install ------------------------------------------------------------------
+
+def test_upgrade_flags_and_precedence(run):
+    p = run('pov_parse_args --rhoai-operator-upgrade --upgrade_operators=force --nfd-operator-upgrade=false x; '
+            'print -r -- "${reply[*]}|${POV_ARGS[*]}|$(pov_upgrade_mode rhoai)|$(pov_upgrade_mode nfd)|'
+            '$(pov_upgrade_mode gpu)"')
+    assert p.stdout.strip() == ("x|--rhoai-operator-upgrade=true --upgrade-operators=force "
+                                "--nfd-operator-upgrade=false|true|false|force")
+    p = run("pov_parse_args --gpu-operator-upgrade=maybe; print -r -- rc=$?")
+    assert "rc=2" in p.stdout and "must be false, true or force" in p.stderr
+    p = run("pov_upgrade_mode rhoai; print -r -- rc=$?", env={"RHOAI_OPERATOR_UPGRADE": "bogus"})
+    assert "rc=1" in p.stdout
+
+
+CSV_LIST = "rhods-operator.2.25.13   Red Hat OpenShift AI   2.25.13   Succeeded\n"
+
+
+def csv_answers(version="2.25.13"):
+    return [{"match": r"get clusterserviceversions\S* -n ns --no-headers", "stdout": CSV_LIST},
+            {"match": r"get clusterserviceversions\S* -n ns rhods-operator\.2\.25\.13 -o jsonpath=\{\.spec\.version\}",
+             "stdout": version}]
+
+
+@pytest.mark.parametrize("mode, rc, text", [("false", 1, "RHOAI_OPERATOR_UPGRADE=true"),
+                                            ("true", 0, "upgrading 2.25.13 -> 3.5.4"),
+                                            ("force", 0, "upgrade=force")])
+def test_upgrade_check(run, mode, rc, text):
+    p = run('POV_TARGET_VERSION=3.5.4; pov_upgrade_check rhoai ns rhods-operator RHOAI; print -r -- "rc=$?"',
+            csv_answers(), {"RHOAI_OPERATOR_UPGRADE": mode})
+    assert f"rc={rc}" in p.stdout and text in p.stdout
+
+
+def test_upgrade_check_nothing_when_not_older(run):
+    p = run('POV_TARGET_VERSION=2.25.13; pov_upgrade_check rhoai ns rhods-operator RHOAI; print -r -- "rc=$?"',
+            csv_answers(), {"RHOAI_OPERATOR_UPGRADE": "true"})
+    assert "rc=1" in p.stdout and "upgrading" not in p.stdout
+
+
+def sub(installed, current, plan=None, state="UpgradePending"):
+    status = {"installedCSV": installed, "currentCSV": current, "state": state}
+    if plan:
+        status["installPlanRef"] = {"name": plan}
+    return json.dumps({"metadata": {"name": "rhods-operator"}, "spec": {"name": "rhods-operator"}, "status": status})
+
+
+def olm(*subs, version_after="3.5.4"):
+    """Fake OLM: the Subscription polls answer in order (the last one repeats)."""
+    ans = [{"match": r"get subscriptions\S* -n ns -o json",
+            "stdout": json.dumps({"items": [{"metadata": {"name": "rhods-operator"},
+                                             "spec": {"name": "rhods-operator"}}]})},
+           {"match": r"get subscriptions\S* rhods-operator -n ns -o jsonpath", "stdout": "Automatic"}]
+    ans += [{"match": r"get subscriptions\S* rhods-operator -n ns -o json", "stdout": s, "max": 1} for s in subs[:-1]]
+    ans += [{"match": r"get subscriptions\S* rhods-operator -n ns -o json", "stdout": subs[-1]}]
+    ans += [{"match": r"get clusterserviceversions\S* -n ns rhods-operator\.2\.25\.13 -o jsonpath=\{\.spec\.version",
+             "stdout": "2.25.13"},
+            {"match": r"get clusterserviceversions\S* -n ns rhods-operator\.3\.5\.4 -o jsonpath=\{\.spec\.version",
+             "stdout": version_after},
+            {"match": r"get clusterserviceversions\S* -n ns \S+ -o jsonpath=\{\.status\.phase", "stdout": "Succeeded"},
+            {"match": r"get installplans\S* install-1 -n ns", "stdout": "false"},
+            *PM_ANSWERS]
+    return ans
+
+
+def test_upgrade_approves_hop_and_stops_at_the_target(run):
+    p = run("pov_upgrade ns rhods-operator support-required-upgrade-3.5 3.5.4 false; print -r -- rc=$?", olm(
+        sub("rhods-operator.2.25.13", "rhods-operator.3.5.4", "install-1"),
+        sub("rhods-operator.3.5.4", "rhods-operator.3.5.4", state="AtLatestKnown")))
+    assert "rc=0" in p.stdout, p.stdout + p.stderr
+    patches = [line for line in p.calls.splitlines() if " patch " in line]
+    assert "support-required-upgrade-3.5" in patches[0] and "Manual" in patches[0]
+    assert any("installplans" in line and "install-1" in line for line in patches)
+    assert "Automatic" in patches[-1], "approval restored"
+
+
+def test_upgrade_never_approves_past_the_pin(run):
+    p = run("pov_upgrade ns rhods-operator stable-3.5 3.5.3 true; print -r -- rc=$?", olm(
+        sub("rhods-operator.2.25.13", "rhods-operator.3.5.4", "install-1")))
+    assert "rc=1" in p.stdout and "past the target 3.5.3" in p.stderr
+    assert not [line for line in p.calls.splitlines() if " patch " in line and "installplans" in line]
+
+
+def test_upgrade_fails_without_a_path(run):
+    p = run("pov_upgrade ns rhods-operator stable-3.5 3.5.4 true; print -r -- rc=$?", olm(
+        sub("rhods-operator.2.25.13", "rhods-operator.2.25.13", state="AtLatestKnown")))
+    assert "rc=1" in p.stdout and "offers no upgrade from rhods-operator.2.25.13" in p.stderr

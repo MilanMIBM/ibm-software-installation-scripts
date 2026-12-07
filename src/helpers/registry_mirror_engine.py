@@ -58,6 +58,11 @@ def warn(msg):
     print(f"[WARN] {msg}", file=sys.stderr)
 
 
+def _version_key(v):
+    """Sort key for bundle versions: numeric parts as numbers (3.5.10 > 3.5.4)."""
+    return [(0, int(t), "") if t.isdigit() else (1, 0, t) for t in re.split(r"(\d+)", v) if t]
+
+
 def _dur(s):
     """45s, 14m03s, 1h02m - like progress_panel_helpers.sh's ppanel_duration."""
     s = int(s)
@@ -249,12 +254,19 @@ def cmd_build(a):
             if not pkg:
                 problems.append(f"{inst}: operator entry without package")
                 continue
-            d = operators.setdefault(cat, {}).setdefault(pkg, {"channels": set(), "default": False, "by": set()})
+            d = operators.setdefault(cat, {}).setdefault(pkg, {"channels": set(), "default": False, "by": set(),
+                                                                "min": {}})
             ch = e.get("channel", "")
+            mv = e.get("min_version", "")
             if ch:
                 d["channels"].add(ch)
+                if mv:
+                    # Several installs: the lowest wins, so every pinned bundle is mirrored.
+                    d["min"][ch] = min(d["min"].get(ch, mv), mv, key=_version_key)
             else:
                 d["default"] = True
+                if mv:
+                    warn(f"{inst}: {pkg} min_version {mv} needs a channel; only the head is mirrored")
             d["by"].add(f"{inst}:{comp}" if comp else inst)
             continue
         scope = e.get("scope", "install")
@@ -364,7 +376,10 @@ def cmd_build(a):
                                                             for t in re.split(r"(\d+)", c)])
                     lines.append(f"      defaultChannel: {top}")
                     lines.append("      channels:")
-                    lines += [f"      - name: {ch}" for ch in sorted(d["channels"])]
+                    for ch in sorted(d["channels"]):
+                        lines.append(f"      - name: {ch}")
+                        if ch in d["min"]:
+                            lines.append(f"        minVersion: {d['min'][ch]}")
         with open(isc_path, "w") as out:
             out.write("\n".join(lines) + "\n")
     elif os.path.exists(isc_path):
@@ -381,7 +396,9 @@ def cmd_build(a):
         "files": [{**{k: v for k, v in f.items() if k != "components"}, "components": sorted(f["components"])}
                   for f in files.values()],
         "operators": {cat: {pkg: {"channels": sorted(d["channels"]), "default_channel": d["default"],
-                                  "required_by": sorted(d["by"])} for pkg, d in pkgs.items()}
+                                  "required_by": sorted(d["by"]),
+                                  **({"min_versions": dict(sorted(d["min"].items()))} if d["min"] else {})}
+                            for pkg, d in pkgs.items()}
                       for cat, pkgs in operators.items()},
         "native": natives,
         "shared_candidates": {s: sorted(ids) for s, ids in candidates.items()},
@@ -411,7 +428,8 @@ def cmd_build(a):
         if p == shared_path:
             for cat in sorted(operators):
                 for pkg, d in sorted(operators[cat].items()):
-                    chans = ",".join(sorted(d["channels"])) or "(default channel)"
+                    chans = ",".join(f"{c}>={d['min'][c]}" if c in d["min"] else c
+                                     for c in sorted(d["channels"])) or "(default channel)"
                     rep.append(f"   operator {cat}/{pkg} {chans}   [{', '.join(sorted(d['by']))}]")
     if candidates:
         rep.append("== shared candidates (mirrored separately by several installs; add to MIRROR_SHARED_DECLARE to share)")

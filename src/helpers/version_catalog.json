@@ -7,6 +7,13 @@
       "5.3.1": "stable-2.25",
       "5.4.0": "stable-3.5"
     },
+    "rhoai_major_upgrade": {
+      "_source": "RHOAI 2.25 -> 3.x (Red Hat supported, one-way). redhat-operators FBC, itz-k7jyyi 2026-11-30: only support-required-upgrade-<3.x minor> has a path from 2.25 (3.5.4 skipRange >=2.25.12 <2.26.0, one hop); stable-3.x channels start at 3.4.0. Prerequisites from that upgrade: OCP 4.19.9+, cert-manager, DSCI serviceMesh Removed, DSC kueue / kserve serving Removed.",
+      "from_channel": "stable-2.25",
+      "min_from_version": "2.25.12",
+      "channel_prefix": "support-required-upgrade-",
+      "min_ocp_version": "4.19.9"
+    },
     "rhoai_version_by_release": {
       "_source": "CSV version 2.2.3 pins (startingCSV + Manual approval) when the channel above offers it; else the channel's newest. Releases not listed: no pin. Override: RHOAI_OPERATOR_VERSION ('latest' drops the pin).",
       "5.4.0": "3.5.4"
