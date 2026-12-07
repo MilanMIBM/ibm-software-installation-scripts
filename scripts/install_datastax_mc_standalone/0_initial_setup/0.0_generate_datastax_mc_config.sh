@@ -114,8 +114,9 @@ if [[ "${MODE}" == cpd ]]; then
         source "${CPD_FILE}" >/dev/null 2>&1
         print -rn -- "${OCP_URL:-}"$'\0'"${OCP_USERNAME:-}"$'\0'"${OCP_PASSWORD:-}"$'\0'"${OCP_TOKEN:-}"$'\0'"${IBM_ENTITLEMENT_KEY:-}"$'\0'"${STG_CLASS_BLOCK:-}"
     )}")
-    OCP_URL="${_cpd[1]:-}" OCP_USERNAME="${_cpd[2]:-}" OCP_PASSWORD="${_cpd[3]:-}"
-    OCP_TOKEN="${_cpd[4]:-}" IBM_ENTITLEMENT_KEY="${_cpd[5]:-}" STORAGE_CLASS="${_cpd[6]:-}"
+    _cpd_names=(OCP_URL OCP_USERNAME OCP_PASSWORD OCP_TOKEN IBM_ENTITLEMENT_KEY STORAGE_CLASS)
+    for _i in {1..6}; do typeset -g "${_cpd_names[_i]}=${_cpd[_i]:-}"; done
+    unset _cpd_names _i
     unset _cpd
     _taken=()
     for _v in OCP_URL OCP_USERNAME OCP_PASSWORD OCP_TOKEN IBM_ENTITLEMENT_KEY; do
