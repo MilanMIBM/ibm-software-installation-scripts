@@ -1,0 +1,24 @@
+# Only needed when a NetworkPolicy in the HCD namespace selects the database pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-janusgraph-cql-janusgraph
+  namespace: cpd-operands
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: janusgraph
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+spec:
+  podSelector:
+    matchLabels:
+      cassandra.datastax.com/cluster: datastax606
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: janusgraph
+      ports:
+        - protocol: TCP
+          port: 9042

@@ -1,0 +1,8 @@
+{% import "_common.j2" as cm with context %}
+# Added only to the ConfiguredGraphFactory template (on top of configmgmt.properties minus
+# gremlin.graph, graph.graphname, storage.cql.keyspace). Keyspace of each graph = its name.
+schema.default=none
+{% if cm.lucene() %}
+index.search.backend=lucene
+index.search.directory=/var/lib/janusgraph/index/_unset
+{% endif %}

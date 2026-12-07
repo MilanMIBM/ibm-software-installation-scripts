@@ -1,0 +1,16 @@
+{
+ "requestId": "2",
+ "status": {
+  "message": "",
+  "code": 200
+ },
+ "result": {
+  "data": {
+   "@type": "g:List",
+   "@value": [
+    "created"
+   ]
+  },
+  "meta": {}
+ }
+}

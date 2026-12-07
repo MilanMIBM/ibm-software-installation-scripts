@@ -35,6 +35,7 @@ export CONFIG_DIR="${CONFIGS_ROOT}/cp4d_config"
 export CONFLUENT_CONFIG_DIR="${CONFIGS_ROOT}/confluent_platform_config"
 export CONCERT_CONFIG_DIR="${CONFIGS_ROOT}/concert_config"
 export DATASTAX_MC_CONFIG_DIR="${CONFIGS_ROOT}/datastax_mc_config"
+export JANUSGRAPH_CONFIG_DIR="${CONFIGS_ROOT}/janusgraph_config"
 export REGISTRY_MIRROR_CONFIG_DIR="${CONFIGS_ROOT}/registry_mirror_config"
 export SERVICE_INSTANCE_FILE_DIR="${${MCM_CLUSTER_ROOT:+${MCM_CLUSTER_ROOT}/service_instances}:-${_ENV_SETUP_DIR}/../service_instances}"
 # Ensure payload output dir exists so provisioning scripts can write into it
@@ -44,6 +45,7 @@ _env_log "CONFIG_DIR=${CONFIG_DIR}"
 _env_log "CONFLUENT_CONFIG_DIR=${CONFLUENT_CONFIG_DIR}"
 _env_log "CONCERT_CONFIG_DIR=${CONCERT_CONFIG_DIR}"
 _env_log "DATASTAX_MC_CONFIG_DIR=${DATASTAX_MC_CONFIG_DIR}"
+_env_log "JANUSGRAPH_CONFIG_DIR=${JANUSGRAPH_CONFIG_DIR}"
 _env_log "SERVICE_INSTANCE_FILE_DIR=${SERVICE_INSTANCE_FILE_DIR}"
 unset _ENV_SETUP_DIR
 
@@ -147,6 +149,7 @@ if [[ -n "${ENV_TARGET:-}" && "${ENV_TARGET}" != all ]]; then
         echo "[ERROR] ENV_TARGET='${ENV_TARGET}' does not resolve to a config file." >&2
         echo "[ERROR] Tried: ${ENV_TARGET}, ${CONFIGS_ROOT}/*/${ENV_TARGET}_vars.sh, ${CONFIGS_ROOT}/*/${ENV_TARGET}" >&2
         [[ "${ENV_TARGET}" == datastax_mc ]] && echo "[ERROR] Create it with scripts/install_datastax_mc_standalone/0_initial_setup/0.0_generate_datastax_mc_config.sh --empty (or --from-cpd)" >&2
+        [[ "${ENV_TARGET}" == janusgraph ]] && echo "[ERROR] Create it with scripts/install_janusgraph/0_initial_setup/0.0_generate_janusgraph_config.sh --from-cpd (or --from-mc, --empty)" >&2
         [[ "${ENV_TARGET}" == swhub_control_center ]] && echo "[ERROR] Create it with scripts/install_cloud_pak_for_data/optional_install_swhub_control_center/0_swhub_control_center_generate_config.sh or the softwarehub_cp4d_vars_generation.py notebook." >&2
         return 1 2>/dev/null || exit 1
     fi

@@ -1,0 +1,23 @@
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: janusgraph
+  namespace: janusgraph
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: janusgraph
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+  annotations:
+    # The router cuts HTTP requests after 30 s by default; graph admin calls take longer.
+    haproxy.router.openshift.io/timeout: 2m
+spec:
+  to:
+    kind: Service
+    name: janusgraph
+    weight: 100
+  port:
+    targetPort: gremlin
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

@@ -1,0 +1,11 @@
+
+ keyspace_name
+---------------------
+        system_auth
+      system_schema
+ janusgraph_configmgmt
+ janusgraph_credentials
+             social
+          reaper_db
+
+(6 rows)

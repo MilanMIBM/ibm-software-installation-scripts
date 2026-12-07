@@ -1482,7 +1482,7 @@ mcm_script_policy() {
             return 0
             ;;
         # Config generators: they write one cluster's config.
-        0_swhub_control_center_generate_config.sh|0_confluent_prepare_template_config.sh|0_flink_prepare_template_config.sh|0.0_generate_datastax_mc_config.sh|0.0_generate_mirror_config.sh|generate_kubecost_config.sh|generate_kubecost_features_config.sh|generate_kubecost_csv_pricing_template.sh|generate_kubecost_custom_pricing_template.sh|1.1_generate_backup_bucket_config.sh|1.2_generate_restore_target_config.sh)
+        0_swhub_control_center_generate_config.sh|0_confluent_prepare_template_config.sh|0_flink_prepare_template_config.sh|0.0_generate_datastax_mc_config.sh|0.0_generate_janusgraph_config.sh|0.0_generate_mirror_config.sh|generate_kubecost_config.sh|generate_kubecost_features_config.sh|generate_kubecost_csv_pricing_template.sh|generate_kubecost_custom_pricing_template.sh|1.1_generate_backup_bucket_config.sh|1.2_generate_restore_target_config.sh)
             print -r -- single-only
             return 0
             ;;

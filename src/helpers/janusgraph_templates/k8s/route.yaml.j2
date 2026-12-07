@@ -1,0 +1,21 @@
+{% import "_common.j2" as cm with context %}
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: {{ JANUSGRAPH_NAME }}
+  namespace: {{ JANUSGRAPH_NAMESPACE }}
+  labels:
+{{ cm.labels(4) }}
+  annotations:
+    # The router cuts HTTP requests after 30 s by default; graph admin calls take longer.
+    haproxy.router.openshift.io/timeout: {{ JANUSGRAPH_ROUTE_TIMEOUT | default("2m") }}
+spec:
+  to:
+    kind: Service
+    name: {{ JANUSGRAPH_NAME }}
+    weight: 100
+  port:
+    targetPort: gremlin
+  tls:
+    termination: edge
+    insecureEdgeTerminationPolicy: Redirect

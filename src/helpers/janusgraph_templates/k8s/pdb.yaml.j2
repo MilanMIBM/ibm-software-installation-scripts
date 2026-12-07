@@ -1,0 +1,17 @@
+{% import "_common.j2" as cm with context %}
+{% if (cm.replicas() | int) >= 2 %}
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ JANUSGRAPH_NAME }}
+  namespace: {{ JANUSGRAPH_NAMESPACE }}
+  labels:
+{{ cm.labels(4) }}
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+{{ cm.selector(6) }}
+{% else %}
+# No PodDisruptionBudget: fewer than 2 replicas.
+{% endif %}

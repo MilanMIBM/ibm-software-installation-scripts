@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 # Exported by `source s_env.sh`. The scripts honour these when preset, so a test launched from such a terminal
 # would leave its temp repo and read or overwrite the real configs/ and service_instances/.
 ENV_LOADER_EXPORTS = (
-    "CONFIGS_ROOT", "CONFIG_DIR", "CONFLUENT_CONFIG_DIR", "CONCERT_CONFIG_DIR", "DATASTAX_MC_CONFIG_DIR",
+    "CONFIGS_ROOT", "CONFIG_DIR", "CONFLUENT_CONFIG_DIR", "CONCERT_CONFIG_DIR", "DATASTAX_MC_CONFIG_DIR", "JANUSGRAPH_CONFIG_DIR",
     "REGISTRY_MIRROR_CONFIG_DIR", "SERVICE_INSTANCE_FILE_DIR", "CPD_CLI_MANAGE_WORKSPACE", "CPD_CLI_WORK_PATH",
     "CPD_CLI_HOME", "CPD_CLI_BASE_WORK_PATH", "OLM_UTILS_CONTAINER", "CONCERT_WORKSPACE", "MC_WORKSPACE",
     "KC_WORKSPACE", "OADP_LOG_DIR", "MIRROR_WORKSPACE", "MIRROR_BASE", "MIRROR_CLUSTER_OUT", "MCM_CLUSTER",

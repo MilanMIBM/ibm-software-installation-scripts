@@ -1,0 +1,14 @@
+{% import "_common.j2" as cm with context %}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ JANUSGRAPH_NAME }}-index
+  namespace: {{ JANUSGRAPH_NAMESPACE }}
+  labels:
+{{ cm.labels(4) }}
+spec:
+  accessModes: ["ReadWriteOnce"]
+  storageClassName: {{ JANUSGRAPH_INDEX_STORAGE_CLASS }}
+  resources:
+    requests:
+      storage: {{ JANUSGRAPH_INDEX_PVC_SIZE | default("5Gi") }}

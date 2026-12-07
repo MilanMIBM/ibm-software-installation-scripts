@@ -1,0 +1,87 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: graphs-mc
+  namespace: graphs
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: graphs-mc
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+    app.kubernetes.io/version: "1.2.0"
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: janusgraph
+      app.kubernetes.io/instance: graphs-mc
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: janusgraph
+        app.kubernetes.io/instance: graphs-mc
+        app.kubernetes.io/part-of: janusgraph
+        app.kubernetes.io/managed-by: janusgraph-scripts
+      annotations:
+        # Pin the SCC: another SCC on the cluster may otherwise admit the pod and break runAsNonRoot.
+        openshift.io/required-scc: restricted-v2
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: janusgraph
+          image: docker.io/janusgraph/janusgraph@sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65
+          # Bypass the image entrypoint: it overwrites the config from its single-graph templates.
+          command: ["/opt/janusgraph/bin/janusgraph-server.sh", "/etc/opt/jg/janusgraph-server.yaml"]
+          env:
+            - name: JAVA_OPTIONS
+              value: "-Xms2g -Xmx2g"
+          ports:
+            - name: gremlin
+              containerPort: 8182
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "4Gi"
+            limits:
+              cpu: "2"
+              memory: "4Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # A failed start does not exit; a bounded startup probe gets the pod restarted.
+          startupProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/opt/jg
+              readOnly: true
+            - name: gremlin-credentials
+              mountPath: /etc/opt/jg-gremlin
+              readOnly: true
+            - name: scb
+              mountPath: /etc/opt/jg-scb
+              readOnly: true
+      volumes:
+        - name: config
+          secret:
+            secretName: graphs-mc-config
+            defaultMode: 0440
+        - name: gremlin-credentials
+          secret:
+            secretName: graphs-mc-gremlin
+            defaultMode: 0440
+        - name: scb
+          secret:
+            secretName: graphs-mc-scb
+            defaultMode: 0440

@@ -1,0 +1,22 @@
+{% import "_common.j2" as cm with context %}
+# Only needed when a NetworkPolicy in the HCD namespace selects the database pods.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: allow-janusgraph-cql-{{ JANUSGRAPH_NAME }}
+  namespace: {{ JG_HCD_NS }}
+  labels:
+{{ cm.labels(4) }}
+spec:
+  podSelector:
+    matchLabels:
+      cassandra.datastax.com/cluster: {{ JG_HCD_CLUSTER }}
+  policyTypes: ["Ingress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ JANUSGRAPH_NAMESPACE }}
+      ports:
+        - protocol: TCP
+          port: 9042

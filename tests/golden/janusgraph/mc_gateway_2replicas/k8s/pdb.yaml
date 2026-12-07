@@ -1,0 +1,16 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: graphs-mc
+  namespace: graphs
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: graphs-mc
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+spec:
+  maxUnavailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: janusgraph
+      app.kubernetes.io/instance: graphs-mc

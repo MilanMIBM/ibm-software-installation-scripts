@@ -1,0 +1,9 @@
+
+ keyspace_name          | replication
+------------------------+---------------------------------------------------------------------------------
+ janusgraph_configmgmt  | {'class': 'org.apache.cassandra.locator.NetworkTopologyStrategy', 'dc606': '1'}
+ janusgraph_credentials | {'class': 'org.apache.cassandra.locator.NetworkTopologyStrategy', 'dc606': '1'}
+                 social | {'class': 'org.apache.cassandra.locator.SimpleStrategy', 'replication_factor': '1'}
+          system_schema |                         {'class': 'org.apache.cassandra.locator.LocalStrategy'}
+
+(4 rows)

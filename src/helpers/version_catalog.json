@@ -71,5 +71,18 @@
     "cert_manager_version": "v1.18.2",
     "application_image": "confluentinc/cp-flink:2.0.2-cp3",
     "sql_image": "confluentinc/cp-flink-sql:1.19-cp11"
+  },
+  "janusgraph": {
+    "_source": "JanusGraph on DataStax HCD (scripts/install_janusgraph). Image digests are the docker.io/janusgraph/janusgraph tags verified live (itz-ds5ios, itz-k7jyyi, 2026-12-07). hcd_compat: HCD major.minor -> JanusGraph versions tested on it; HCD below hcd_min is not supported.",
+    "default": "1.2.0",
+    "images": {
+      "1.2.0": "sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65"
+    },
+    "tinkerpop": "3.8.2",
+    "hcd_min": "2.0",
+    "hcd_compat": {
+      "2.0": ["1.2.0"]
+    },
+    "hcd_tested": ["2.0.7", "2.0.8"]
   }
 }

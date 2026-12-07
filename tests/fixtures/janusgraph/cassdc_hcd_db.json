@@ -1,0 +1,27 @@
+{
+ "apiVersion": "cassandra.datastax.com/v1beta1",
+ "kind": "CassandraDatacenter",
+ "metadata": {
+  "name": "hcd-db",
+  "namespace": "dtx-k4qr604i",
+  "labels": {
+   "k8ssandra.io/cluster-name": "hcd"
+  }
+ },
+ "spec": {
+  "clusterName": "hcd",
+  "datacenterName": "db",
+  "size": 3,
+  "serverType": "hcd",
+  "serverVersion": "2.0.8"
+ },
+ "status": {
+  "conditions": [
+   {
+    "type": "Ready",
+    "status": "True"
+   }
+  ],
+  "cassandraOperatorProgress": "Ready"
+ }
+}

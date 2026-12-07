@@ -1,0 +1,25 @@
+{
+ "apiVersion": "v1",
+ "kind": "List",
+ "items": [
+  {
+   "metadata": {
+    "name": "cpd-operands",
+    "labels": {
+     "mission-control.datastax.com/is-project": "true"
+    }
+   }
+  },
+  {
+   "metadata": {
+    "name": "dtx-k4qr604i",
+    "labels": {
+     "mission-control.datastax.com/is-project": "true"
+    },
+    "annotations": {
+     "mission-control.datastax.com/project-name": "hcd"
+    }
+   }
+  }
+ ]
+}

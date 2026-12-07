@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: janusgraph
+  namespace: janusgraph
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: janusgraph
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: janusgraph
+  ports:
+    - name: gremlin
+      port: 8182
+      targetPort: 8182

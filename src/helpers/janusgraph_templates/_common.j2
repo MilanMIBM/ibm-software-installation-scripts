@@ -1,0 +1,17 @@
+{#- Shared helpers. Import with: {% import "_common.j2" as cm with context %} -#}
+{% macro name() %}{{ JANUSGRAPH_NAME }}{% endmacro %}
+{% macro prefix() %}{{ JANUSGRAPH_KEYSPACE_PREFIX | default(JANUSGRAPH_NAME | replace("-", "_")) }}{% endmacro %}
+{% macro lucene() %}{{ "true" if (JANUSGRAPH_INDEX_BACKEND | default("none")) == "lucene" else "" }}{% endmacro %}
+{% macro replicas() %}{{ 1 if lucene() else (JANUSGRAPH_REPLICAS | default("1") | int) }}{% endmacro %}
+{% macro graph_count() %}{{ (JANUSGRAPH_GRAPHS | default("graph")).split(",") | map("trim") | reject("equalto", "") | list | length }}{% endmacro %}
+{% macro leak_threshold() %}{{ 4 + 2 * (graph_count() | int) }}{% endmacro %}
+{% macro labels(indent=4) %}
+{{ " " * indent }}app.kubernetes.io/name: janusgraph
+{{ " " * indent }}app.kubernetes.io/instance: {{ JANUSGRAPH_NAME }}
+{{ " " * indent }}app.kubernetes.io/part-of: janusgraph
+{{ " " * indent }}app.kubernetes.io/managed-by: janusgraph-scripts
+{%- endmacro %}
+{% macro selector(indent=6) %}
+{{ " " * indent }}app.kubernetes.io/name: janusgraph
+{{ " " * indent }}app.kubernetes.io/instance: {{ JANUSGRAPH_NAME }}
+{%- endmacro %}

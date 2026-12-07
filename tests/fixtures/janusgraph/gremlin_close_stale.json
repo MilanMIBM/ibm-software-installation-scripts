@@ -1,0 +1,27 @@
+{
+ "requestId": "3",
+ "status": {
+  "message": "",
+  "code": 200
+ },
+ "result": {
+  "data": {
+   "@type": "g:List",
+   "@value": [
+    {
+     "@type": "g:Map",
+     "@value": [
+      "social",
+      {
+       "@type": "g:List",
+       "@value": [
+        "0a8300541-janusgraph-old8"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "meta": {}
+ }
+}

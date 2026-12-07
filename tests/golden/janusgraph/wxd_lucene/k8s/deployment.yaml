@@ -1,0 +1,88 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: janusgraph
+  namespace: janusgraph
+  labels:
+    app.kubernetes.io/name: janusgraph
+    app.kubernetes.io/instance: janusgraph
+    app.kubernetes.io/part-of: janusgraph
+    app.kubernetes.io/managed-by: janusgraph-scripts
+    app.kubernetes.io/version: "1.2.0"
+spec:
+  replicas: 1
+  # Lucene: one RWO index volume, one writer - never two pods at once.
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: janusgraph
+      app.kubernetes.io/instance: janusgraph
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: janusgraph
+        app.kubernetes.io/instance: janusgraph
+        app.kubernetes.io/part-of: janusgraph
+        app.kubernetes.io/managed-by: janusgraph-scripts
+      annotations:
+        # Pin the SCC: another SCC on the cluster may otherwise admit the pod and break runAsNonRoot.
+        openshift.io/required-scc: restricted-v2
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: janusgraph
+          image: docker.io/janusgraph/janusgraph@sha256:de20eecf766f639ed31c5c3d6c18e0f82669b83d9ec91f477935643eb7ea2b65
+          # Bypass the image entrypoint: it overwrites the config from its single-graph templates.
+          command: ["/opt/janusgraph/bin/janusgraph-server.sh", "/etc/opt/jg/janusgraph-server.yaml"]
+          env:
+            - name: JAVA_OPTIONS
+              value: "-Xms1g -Xmx1g"
+          ports:
+            - name: gremlin
+              containerPort: 8182
+          resources:
+            requests:
+              cpu: "500m"
+              memory: "2Gi"
+            limits:
+              cpu: "2"
+              memory: "2Gi"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # A failed start does not exit; a bounded startup probe gets the pod restarted.
+          startupProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/opt/jg
+              readOnly: true
+            - name: gremlin-credentials
+              mountPath: /etc/opt/jg-gremlin
+              readOnly: true
+            - name: index
+              mountPath: /var/lib/janusgraph/index
+      volumes:
+        - name: config
+          secret:
+            secretName: janusgraph-config
+            defaultMode: 0440
+        - name: gremlin-credentials
+          secret:
+            secretName: janusgraph-gremlin
+            defaultMode: 0440
+        - name: index
+          persistentVolumeClaim:
+            claimName: janusgraph-index

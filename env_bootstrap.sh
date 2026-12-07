@@ -70,6 +70,7 @@ fi
 #        scripts/install_confluent_platform/                  -> confluent
 #        scripts/install_ibm_concert/                         -> concert
 #        scripts/install_datastax_mc_standalone/              -> datastax_mc
+#        scripts/install_janusgraph/                          -> janusgraph
 #        scripts/private_registry_mirroring/                  -> registry_mirror
 #      Anything else loads every config, as before.
 #
@@ -125,6 +126,7 @@ _cp4d_env_target_for() {   # <absolute script path, or its folder ending in />
         scripts/install_confluent_platform/*) REPLY=confluent; _CP4D_ENV_TARGET_WHY="script folder scripts/install_confluent_platform/" ;;
         scripts/install_ibm_concert/*)        REPLY=concert;   _CP4D_ENV_TARGET_WHY="script folder scripts/install_ibm_concert/" ;;
         scripts/install_datastax_mc_standalone/*) REPLY=datastax_mc; _CP4D_ENV_TARGET_WHY="script folder scripts/install_datastax_mc_standalone/" ;;
+        scripts/install_janusgraph/*)         REPLY=janusgraph; _CP4D_ENV_TARGET_WHY="script folder scripts/install_janusgraph/" ;;
         scripts/private_registry_mirroring/*) REPLY=registry_mirror; _CP4D_ENV_TARGET_WHY="script folder scripts/private_registry_mirroring/" ;;
     esac
 }

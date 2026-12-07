@@ -1,0 +1,102 @@
+{% import "_common.j2" as cm with context %}
+{% set gateway = (JANUSGRAPH_CQL_ROUTE | default("service")) == "gateway" %}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ JANUSGRAPH_NAME }}
+  namespace: {{ JANUSGRAPH_NAMESPACE }}
+  labels:
+{{ cm.labels(4) }}
+{% if JANUSGRAPH_VERSION | default("") %}
+    app.kubernetes.io/version: "{{ JANUSGRAPH_VERSION }}"
+{% endif %}
+spec:
+  replicas: {{ cm.replicas() }}
+{% if cm.lucene() %}
+  # Lucene: one RWO index volume, one writer - never two pods at once.
+  strategy:
+    type: Recreate
+{% endif %}
+  selector:
+    matchLabels:
+{{ cm.selector(6) }}
+  template:
+    metadata:
+      labels:
+{{ cm.labels(8) }}
+      annotations:
+        # Pin the SCC: another SCC on the cluster may otherwise admit the pod and break runAsNonRoot.
+        openshift.io/required-scc: restricted-v2
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: janusgraph
+          image: {{ JG_IMAGE }}
+          # Bypass the image entrypoint: it overwrites the config from its single-graph templates.
+          command: ["/opt/janusgraph/bin/janusgraph-server.sh", "/etc/opt/jg/janusgraph-server.yaml"]
+          env:
+            - name: JAVA_OPTIONS
+              value: "-Xms{{ JANUSGRAPH_HEAP | default('1g') }} -Xmx{{ JANUSGRAPH_HEAP | default('1g') }}"
+          ports:
+            - name: gremlin
+              containerPort: 8182
+          resources:
+            requests:
+              cpu: "{{ JANUSGRAPH_CPU_REQUEST | default('500m') }}"
+              memory: "{{ JANUSGRAPH_MEMORY | default('2Gi') }}"
+            limits:
+              cpu: "{{ JANUSGRAPH_CPU_LIMIT | default('2') }}"
+              memory: "{{ JANUSGRAPH_MEMORY | default('2Gi') }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          # A failed start does not exit; a bounded startup probe gets the pod restarted.
+          startupProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            tcpSocket:
+              port: 8182
+            periodSeconds: 10
+          volumeMounts:
+            - name: config
+              mountPath: /etc/opt/jg
+              readOnly: true
+            - name: gremlin-credentials
+              mountPath: /etc/opt/jg-gremlin
+              readOnly: true
+{% if gateway %}
+            - name: scb
+              mountPath: /etc/opt/jg-scb
+              readOnly: true
+{% endif %}
+{% if cm.lucene() %}
+            - name: index
+              mountPath: /var/lib/janusgraph/index
+{% endif %}
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ JANUSGRAPH_NAME }}-config
+            defaultMode: 0440
+        - name: gremlin-credentials
+          secret:
+            secretName: {{ JANUSGRAPH_NAME }}-gremlin
+            defaultMode: 0440
+{% if gateway %}
+        - name: scb
+          secret:
+            secretName: {{ JANUSGRAPH_NAME }}-scb
+            defaultMode: 0440
+{% endif %}
+{% if cm.lucene() %}
+        - name: index
+          persistentVolumeClaim:
+            claimName: {{ JANUSGRAPH_NAME }}-index
+{% endif %}

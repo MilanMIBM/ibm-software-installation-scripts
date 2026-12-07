@@ -1,0 +1,29 @@
+{#- CQL storage block shared by every properties file (contract section 4).
+    Import with: {% import "_cql.j2" as c with context %} then {{ c.cql("keyspace") }}.
+    Pass keyspace="" to leave storage.cql.keyspace out (graph template: keyspace = graph name). -#}
+{% import "_common.j2" as cm with context %}
+{% macro cql(keyspace) %}
+storage.backend=cql
+{% if (JANUSGRAPH_CQL_ROUTE | default("service")) == "gateway" %}
+storage.cql.internal.string-configuration=datastax-java-driver { basic.cloud.secure-connect-bundle = "/etc/opt/jg-scb/scb.zip"\n advanced.session-leak.threshold = {{ cm.leak_threshold() }} }
+{% else %}
+storage.hostname={{ JG_CQL_HOST }}
+storage.port={{ JG_CQL_PORT | default("9042") }}
+storage.cql.internal.string-configuration=datastax-java-driver { advanced.session-leak.threshold = {{ cm.leak_threshold() }} }
+{% endif %}
+storage.username={{ JANUSGRAPH_CQL_USER }}
+storage.password={{ JG_CQL_PASSWORD }}
+{% if keyspace %}
+storage.cql.keyspace={{ keyspace }}
+{% endif %}
+storage.cql.local-datacenter={{ JG_LOCAL_DC }}
+storage.cql.replication-strategy-class=NetworkTopologyStrategy
+storage.cql.replication-strategy-options={{ JG_NTS_DC }},{{ JG_RF }}
+storage.cql.read-consistency-level={{ JANUSGRAPH_CONSISTENCY | default("LOCAL_QUORUM") }}
+storage.cql.write-consistency-level={{ JANUSGRAPH_CONSISTENCY | default("LOCAL_QUORUM") }}
+storage.cql.init-wait-time={{ JANUSGRAPH_INIT_WAIT_MS | default("2000") }}
+graph.management-auto-close-stale-instances=true
+{% for line in (JANUSGRAPH_PROPS_EXTRA | default("")).splitlines() if line.strip() %}
+{{ line.strip() }}
+{% endfor %}
+{%- endmacro %}

@@ -1,0 +1,6 @@
+{% import "_cql.j2" as c with context %}
+{% import "_common.j2" as cm with context %}
+# JanusGraph ConfigurationManagementGraph - rendered by janusgraph_render.py; lives only in Secret {{ JANUSGRAPH_NAME }}-config
+gremlin.graph=org.janusgraph.core.ConfiguredGraphFactory
+graph.graphname=ConfigurationManagementGraph
+{{ c.cql(cm.prefix() ~ "_configmgmt") -}}
