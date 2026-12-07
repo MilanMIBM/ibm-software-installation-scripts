@@ -88,7 +88,17 @@ if ${PURGE}; then
     for ks in "${KSS[@]}"; do
         n=$(( n + 1 )); jg_info "[${n}/${#KSS}] DROP KEYSPACE ${ks}"
         print -r -- "DROP KEYSPACE IF EXISTS \"${ks}\";" > "${T}/drop.cql"
-        jg_cql_exec "${JG_HCD_NS}" "${JG_SUPERUSER_SECRET}" "${T}/drop.cql" >/dev/null
+        # A DROP KEYSPACE can hit the client-side timeout while the schema change still completes:
+        # retry, and treat "keyspace gone" as success.
+        _dropped=false
+        for _try in 1 2 3 4; do
+            jg_cql_exec "${JG_HCD_NS}" "${JG_SUPERUSER_SECRET}" "${T}/drop.cql" >/dev/null 2>&1 && { _dropped=true; break; }
+            print -r -- "SELECT keyspace_name FROM system_schema.keyspaces WHERE keyspace_name = '${ks}';" > "${T}/chk.cql"
+            _chk="$(jg_cql_exec "${JG_HCD_NS}" "${JG_SUPERUSER_SECRET}" "${T}/chk.cql" 2>/dev/null || true)"
+            if [[ -n "${_chk}" && "${_chk}" != *"${ks}"* ]]; then _dropped=true; break; fi
+            sleep 15
+        done
+        ${_dropped} || jg_die "Could not drop keyspace ${ks} after 4 attempts."
     done
     print -r -- "DROP ROLE IF EXISTS \"${ROLE}\";" > "${T}/droprole.cql"
     jg_cql_exec "${JG_HCD_NS}" "${JG_SUPERUSER_SECRET}" "${T}/droprole.cql" >/dev/null

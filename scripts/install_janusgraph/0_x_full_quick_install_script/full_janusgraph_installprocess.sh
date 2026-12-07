@@ -14,6 +14,9 @@ export ENV_TARGET="${ENV_TARGET:-janusgraph}"
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/src/helpers/janusgraph_helpers.sh"
 jg_require_config
+# JanusGraph has no in-cluster runner module: it always runs from this machine, whatever INSTALL_RUN_MODE says.
+ir_run_mode 2>/dev/null || true
+[[ "${REPLY:-local}" == cluster ]] && print -r -- "[INFO] JanusGraph has no in-cluster runner module: running it on this machine (INSTALL_RUN_MODE=cluster applies to the CP4D install only)."
 
 # =============================================================================
 # JanusGraph on DataStax HCD: full install chain. Idempotent; safe to re-run.

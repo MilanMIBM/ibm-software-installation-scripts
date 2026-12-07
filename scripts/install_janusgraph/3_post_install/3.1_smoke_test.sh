@@ -44,14 +44,25 @@ FAIL=0
 for g in "${GRAPHS[@]}"; do
     print -r -- "${g}_traversal.V().limit(1).count().next()" > "${WORK}/q.groovy"
     t0=${EPOCHREALTIME}
-    if out="$(jg_gremlin "${POD}" "${WORK}/q.groovy" 2>&1)"; then
+    # A rolling restart can leave a terminating pod or a not-yet-ready Service: retry before failing.
+    _try=0; _ok=false
+    while (( _try < 4 )); do
+        _try=$(( _try + 1 ))
+        if out="$(jg_gremlin "${POD}" "${WORK}/q.groovy" 2>&1)"; then _ok=true; break; fi
+        (( _try < 4 )) && { sleep 10; _jg_first_pod; POD="${REPLY}"; }
+    done
+    if ${_ok}; then
         printf 'PASS  %-24s pod      %6.2fs  count=%s\n' "${g}" $(( EPOCHREALTIME - t0 )) "$(jq -r '.[0]' <<<"${out}")"
     else
         printf 'FAIL  %-24s pod      %s\n' "${g}" "${out}"; FAIL=1
     fi
     t0=${EPOCHREALTIME}
+    for _try in 1 2 3 4; do
     code="$(jq -n --rawfile q "${WORK}/q.groovy" '{gremlin: $q}' | oc exec -i -n "${JANUSGRAPH_NAMESPACE}" "${POD}" -- sh -c \
         'curl -s -m 60 -o /dev/null -w "%{http_code}" -u "$(cat /etc/opt/jg-gremlin/username):$(cat /etc/opt/jg-gremlin/password)" -H "Content-Type: application/json" --data-binary @- "$1"' _ "${SVC}" 2>/dev/null || true)"
+    [[ "${code}" == 200 ]] && break
+    (( _try < 4 )) && { sleep 10; _jg_first_pod; POD="${REPLY}"; }
+    done
     if [[ "${code}" == 200 ]]; then
         printf 'PASS  %-24s service  %6.2fs  (%s)\n' "${g}" $(( EPOCHREALTIME - t0 )) "${SVC}"
     else

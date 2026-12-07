@@ -234,7 +234,7 @@ def test_role_creates_secret_and_role_without_password_in_argv(step):
     first, rest = cql.split("\n", 1)
     assert first == "s3cr3t-super"            # superuser password: stdin only
     assert 'CREATE ROLE IF NOT EXISTS "janusgraph" WITH PASSWORD = \'cqlPW123\' AND LOGIN = true;' in rest
-    assert 'ALTER ROLE "janusgraph"' in rest and 'GRANT CREATE ON ALL KEYSPACES TO "janusgraph"' in rest
+    assert 'ALTER ROLE' not in rest and 'GRANT CREATE ON ALL KEYSPACES TO "janusgraph"' in rest
     argv = "\n".join(r.calls)
     assert "cqlPW123" not in argv and "s3cr3t-super" not in argv
     assert "Role janusgraph ready" in r.stdout
