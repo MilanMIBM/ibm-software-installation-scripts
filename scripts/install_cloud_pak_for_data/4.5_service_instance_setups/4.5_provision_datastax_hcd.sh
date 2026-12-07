@@ -10,6 +10,7 @@ trap '(( SECONDS >= 60 )) && echo "[TIMER] $(basename $0) completed in $((SECOND
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # --- Universal env load: walk up to repo root (env_bootstrap.sh), source it once ---
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
+source "${_CP4D_REPO_ROOT}/src/helpers/datastax_mc_helpers.sh"   # mc_render_mcc
 
 for var in CPDM_OC_LOGIN PROJECT_CPD_INST_OPERANDS PROJECT_CPD_INST_OPERATORS; do
     if [[ -z "${(P)var:-}" ]]; then
@@ -305,110 +306,9 @@ fi
 # --- Render the CR
 export DS_PAYLOAD_FILE="${SERVICE_INSTANCE_FILE_DIR}/datastax-${DS_CLUSTER_NAME}-instance.yaml"
 
-# Optional blocks are assembled first so the heredoc below stays flat. Every
-# fragment is indented to sit under spec.* at the right depth.
-if [[ "${DS_ENCRYPTION_ENABLED}" == "true" ]]; then
-    DS_ENCRYPTION_BLOCK="  createIssuer: true
-  encryption:
-    internodeEncryption:
-      enabled: true
-      certs:
-        createCerts: true
-    managementApiAuthEncryption:
-      enabled: true
-      certs:
-        createCerts: true"
-else
-    DS_ENCRYPTION_BLOCK="  createIssuer: false"
-fi
-
-if [[ "${DS_REAPER_ENABLED}" == "true" ]]; then
-    # storageType local + a PVC is what the working instance uses; reaper keeps
-    # its own schema in the cluster (keyspace reaper_db) but needs local scratch.
-    DS_REAPER_BLOCK="    reaper:
-      deploymentMode: SINGLE
-      heapSize: 2Gi
-      keyspace: reaper_db
-      secretsProvider: internal
-      skipSchemaMigration: false
-      storageType: local
-      httpManagement:
-        enabled: true
-      storageConfig:
-        accessModes:
-        - ReadWriteOnce
-        storageClassName: ${DS_STORAGE_CLASS}
-        resources:
-          requests:
-            storage: 1Gi"
-else
-    DS_REAPER_BLOCK=""
-fi
-
-if [[ -n "${DS_CLOUDPAK_INSTANCE_ID}" ]]; then
-    DS_INSTANCE_ID_ANNOTATION="    cloudpakInstanceId: \"${DS_CLOUDPAK_INSTANCE_ID}\""
-else
-    DS_INSTANCE_ID_ANNOTATION=""
-fi
-
-# Single-quoted delimiter: no shell expansion happens inside the heredoc body
-# itself. Substitution is done explicitly below so a stray character in a
-# rendered value can never terminate the document early.
-cat > "${DS_PAYLOAD_FILE}" <<EOF
-apiVersion: missioncontrol.datastax.com/v1beta2
-kind: MissionControlCluster
-metadata:
-  name: ${DS_CLUSTER_NAME}
-  namespace: ${DS_NAMESPACE}
-  annotations:
-    productName: DataStax Hyper-Converged Database
-    productVersion: "${DS_PRODUCT_VERSION}"
-    productMetric: VIRTUAL_PROCESSOR_CORE
-    productChargedContainers: All
-${DS_INSTANCE_ID_ANNOTATION}
-spec:
-${DS_ENCRYPTION_BLOCK}
-  k8ssandra:
-    auth: ${DS_AUTH_ENABLED}
-    secretsProvider: internal
-${DS_REAPER_BLOCK}
-    cassandra:
-      serverType: ${DS_SERVER_TYPE}
-      serverVersion: "${DS_SERVER_VERSION}"
-      readOnlyRootFilesystem: true
-      podSecurityContext:
-        runAsNonRoot: true
-      resources:
-        requests:
-          cpu: "${DS_CPU}"
-          memory: ${DS_MEMORY_GI}Gi
-        limits:
-          cpu: "${DS_CPU}"
-          memory: ${DS_MEMORY_GI}Gi
-      config:
-        jvmOptions:
-          gc: G1GC
-          heapSize: ${DS_HEAP_GI}Gi
-      storageConfig:
-        cassandraDataVolumeClaimSpec:
-          accessModes:
-          - ReadWriteOnce
-          storageClassName: ${DS_STORAGE_CLASS}
-          resources:
-            requests:
-              storage: ${DS_STORAGE_GI}Gi
-      datacenters:
-      - metadata:
-          name: ${DS_DATACENTER_NAME}
-        datacenterName: ${DS_DATACENTER_NAME}
-        size: ${DS_SIZE}
-        stopped: false
-        racks:
-        - name: ${DS_RACK_NAME}
-EOF
-
-# Strip blank lines left behind by empty optional blocks so the YAML stays clean.
-sed -i '' '/^[[:space:]]*$/d' "${DS_PAYLOAD_FILE}" 2>/dev/null || sed -i '/^[[:space:]]*$/d' "${DS_PAYLOAD_FILE}"
+# Rendering lives in src/helpers/datastax_mc_helpers.sh (mc_render_mcc), shared
+# with the MC standalone path; it reads the DS_* variables resolved above.
+mc_render_mcc "${DS_PAYLOAD_FILE}"
 
 echo "[INFO] Rendered CR: ${DS_PAYLOAD_FILE}"
 

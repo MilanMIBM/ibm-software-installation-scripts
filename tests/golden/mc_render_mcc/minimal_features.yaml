@@ -1,0 +1,48 @@
+apiVersion: missioncontrol.datastax.com/v1beta2
+kind: MissionControlCluster
+metadata:
+  name: plain100
+  namespace: cpd-operands
+  annotations:
+    productName: DataStax Hyper-Converged Database
+    productVersion: "2.4.5"
+    productMetric: VIRTUAL_PROCESSOR_CORE
+    productChargedContainers: All
+spec:
+  createIssuer: false
+  k8ssandra:
+    auth: false
+    secretsProvider: internal
+    cassandra:
+      serverType: hcd
+      serverVersion: "2.0.6"
+      readOnlyRootFilesystem: true
+      podSecurityContext:
+        runAsNonRoot: true
+      resources:
+        requests:
+          cpu: "4"
+          memory: 24Gi
+        limits:
+          cpu: "4"
+          memory: 24Gi
+      config:
+        jvmOptions:
+          gc: G1GC
+          heapSize: 8Gi
+      storageConfig:
+        cassandraDataVolumeClaimSpec:
+          accessModes:
+          - ReadWriteOnce
+          storageClassName: sc1
+          resources:
+            requests:
+              storage: 10Gi
+      datacenters:
+      - metadata:
+          name: dc100
+        datacenterName: dc100
+        size: 1
+        stopped: false
+        racks:
+        - name: defaultrack

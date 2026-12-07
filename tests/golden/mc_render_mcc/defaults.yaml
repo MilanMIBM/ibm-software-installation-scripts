@@ -1,0 +1,73 @@
+apiVersion: missioncontrol.datastax.com/v1beta2
+kind: MissionControlCluster
+metadata:
+  name: datastax606
+  namespace: cpd-operands
+  annotations:
+    productName: DataStax Hyper-Converged Database
+    productVersion: "2.4.5"
+    productMetric: VIRTUAL_PROCESSOR_CORE
+    productChargedContainers: All
+spec:
+  createIssuer: true
+  encryption:
+    internodeEncryption:
+      enabled: true
+      certs:
+        createCerts: true
+    managementApiAuthEncryption:
+      enabled: true
+      certs:
+        createCerts: true
+  k8ssandra:
+    auth: true
+    secretsProvider: internal
+    reaper:
+      deploymentMode: SINGLE
+      heapSize: 2Gi
+      keyspace: reaper_db
+      secretsProvider: internal
+      skipSchemaMigration: false
+      storageType: local
+      httpManagement:
+        enabled: true
+      storageConfig:
+        accessModes:
+        - ReadWriteOnce
+        storageClassName: ocs-storagecluster-ceph-rbd
+        resources:
+          requests:
+            storage: 1Gi
+    cassandra:
+      serverType: hcd
+      serverVersion: "2.0.6"
+      readOnlyRootFilesystem: true
+      podSecurityContext:
+        runAsNonRoot: true
+      resources:
+        requests:
+          cpu: "4"
+          memory: 24Gi
+        limits:
+          cpu: "4"
+          memory: 24Gi
+      config:
+        jvmOptions:
+          gc: G1GC
+          heapSize: 8Gi
+      storageConfig:
+        cassandraDataVolumeClaimSpec:
+          accessModes:
+          - ReadWriteOnce
+          storageClassName: ocs-storagecluster-ceph-rbd
+          resources:
+            requests:
+              storage: 10Gi
+      datacenters:
+      - metadata:
+          name: dc606
+        datacenterName: dc606
+        size: 1
+        stopped: false
+        racks:
+        - name: defaultrack

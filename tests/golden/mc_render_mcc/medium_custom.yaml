@@ -1,0 +1,74 @@
+apiVersion: missioncontrol.datastax.com/v1beta2
+kind: MissionControlCluster
+metadata:
+  name: graphdb201
+  namespace: cpd-operands
+  annotations:
+    productName: DataStax Hyper-Converged Database
+    productVersion: "2.4.5"
+    productMetric: VIRTUAL_PROCESSOR_CORE
+    productChargedContainers: All
+    cloudpakInstanceId: "abc-123"
+spec:
+  createIssuer: true
+  encryption:
+    internodeEncryption:
+      enabled: true
+      certs:
+        createCerts: true
+    managementApiAuthEncryption:
+      enabled: true
+      certs:
+        createCerts: true
+  k8ssandra:
+    auth: true
+    secretsProvider: internal
+    reaper:
+      deploymentMode: SINGLE
+      heapSize: 2Gi
+      keyspace: reaper_db
+      secretsProvider: internal
+      skipSchemaMigration: false
+      storageType: local
+      httpManagement:
+        enabled: true
+      storageConfig:
+        accessModes:
+        - ReadWriteOnce
+        storageClassName: custom-block
+        resources:
+          requests:
+            storage: 1Gi
+    cassandra:
+      serverType: hcd
+      serverVersion: "2.0.8"
+      readOnlyRootFilesystem: true
+      podSecurityContext:
+        runAsNonRoot: true
+      resources:
+        requests:
+          cpu: "16"
+          memory: 60Gi
+        limits:
+          cpu: "16"
+          memory: 60Gi
+      config:
+        jvmOptions:
+          gc: G1GC
+          heapSize: 16Gi
+      storageConfig:
+        cassandraDataVolumeClaimSpec:
+          accessModes:
+          - ReadWriteOnce
+          storageClassName: custom-block
+          resources:
+            requests:
+              storage: 100Gi
+      datacenters:
+      - metadata:
+          name: gdc201
+        datacenterName: gdc201
+        size: 6
+        stopped: false
+        racks:
+        - name: r1
