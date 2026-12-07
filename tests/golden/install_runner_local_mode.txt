@@ -13,6 +13,8 @@ rc=0
 [INFO]   [run ] cpd                  4.0 install cpd components
 [INFO]   [off ] swhub-control-center-config derive swhub_control_center_vars.sh from cpd_vars.sh
 [INFO]   [off ] swhub-control-center optional Software Hub Control Center (INSTALL_SWHUB_CONTROL_CENTER in cpd_vars.sh)
+[INFO]   [off ] janusgraph-config    derive janusgraph_vars.sh from cpd_vars.sh
+[INFO]   [off ] janusgraph           optional JanusGraph on HCD (INSTALL_JANUSGRAPH in cpd_vars.sh)
 [TIMER] full_swhub_x_cpd_installprocess.sh completed in <N>s
 --- stderr
 [ENV] full_swhub_x_cpd_installprocess.sh
@@ -20,7 +22,6 @@ rc=0
 [ENV]   loaded   configs/cp4d_config/cpd_vars.sh
 [ENV]   cluster  https://api.itz-a.example.com:6443
 --- calls
-
 
 ### scripts/install_cloud_pak_for_data/0_x_full_quick_install_script/full_swhub_x_cpd_installprocess.sh :: list-steps :: pinned
 rc=0
@@ -35,6 +36,8 @@ rc=0
 [INFO]   [run ] cpd                  4.0 install cpd components
 [INFO]   [off ] swhub-control-center-config derive swhub_control_center_vars.sh from cpd_vars.sh
 [INFO]   [off ] swhub-control-center optional Software Hub Control Center (INSTALL_SWHUB_CONTROL_CENTER in cpd_vars.sh)
+[INFO]   [off ] janusgraph-config    derive janusgraph_vars.sh from cpd_vars.sh
+[INFO]   [off ] janusgraph           optional JanusGraph on HCD (INSTALL_JANUSGRAPH in cpd_vars.sh)
 [TIMER] full_swhub_x_cpd_installprocess.sh completed in <N>s
 --- stderr
 [ENV] full_swhub_x_cpd_installprocess.sh
@@ -46,7 +49,6 @@ rc=0
 --- calls
 podman ps -a --format '{{.Names}} {{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 podman machine inspect --format '{{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
-
 ### scripts/install_cloud_pak_for_data/0_x_full_quick_install_script/full_swhub_x_cpd_installprocess.sh :: default :: flat
 rc=1
 --- stdout
@@ -60,6 +62,8 @@ rc=1
 [INFO]   [run ] cpd                  4.0 install cpd components
 [INFO]   [off ] swhub-control-center-config derive swhub_control_center_vars.sh from cpd_vars.sh
 [INFO]   [off ] swhub-control-center optional Software Hub Control Center (INSTALL_SWHUB_CONTROL_CENTER in cpd_vars.sh)
+[INFO]   [off ] janusgraph-config    derive janusgraph_vars.sh from cpd_vars.sh
+[INFO]   [off ] janusgraph           optional JanusGraph on HCD (INSTALL_JANUSGRAPH in cpd_vars.sh)
 
 ==> Skipping: private registry: configure the cluster (scripts/private_registry_mirroring 3.x)
 
@@ -76,7 +80,6 @@ rc=1
 --- calls
 oc whoami | cwd=<ROOT>/repo | KUBECONFIG= | OLM_UTILS_CONTAINER=olm-utils-play-v4
 oc login https://api.itz-a.example.com:6443 --token=fake-token | cwd=<ROOT>/repo | KUBECONFIG= | OLM_UTILS_CONTAINER=olm-utils-play-v4
-
 ### scripts/install_cloud_pak_for_data/0_x_full_quick_install_script/full_swhub_x_cpd_installprocess.sh :: default :: pinned
 rc=1
 --- stdout
@@ -90,6 +93,8 @@ rc=1
 [INFO]   [run ] cpd                  4.0 install cpd components
 [INFO]   [off ] swhub-control-center-config derive swhub_control_center_vars.sh from cpd_vars.sh
 [INFO]   [off ] swhub-control-center optional Software Hub Control Center (INSTALL_SWHUB_CONTROL_CENTER in cpd_vars.sh)
+[INFO]   [off ] janusgraph-config    derive janusgraph_vars.sh from cpd_vars.sh
+[INFO]   [off ] janusgraph           optional JanusGraph on HCD (INSTALL_JANUSGRAPH in cpd_vars.sh)
 
 ==> Skipping: private registry: configure the cluster (scripts/private_registry_mirroring 3.x)
 
@@ -112,7 +117,6 @@ podman ps -a --format '{{.Names}} {{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<RO
 podman machine inspect --format '{{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 oc whoami | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 oc login https://api.itz-a.example.com:6443 --token=fake-token | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
-
 ### scripts/install_cloud_pak_for_data/2_prepare_cluster/2.0-2.1_preliminary_setup/2.0_preliminary_setup.sh :: list-steps :: flat
 rc=0
 --- stdout
@@ -938,6 +942,8 @@ rc=0
 [INFO]   [run ] details              2.4 instance details
 [INFO]   [run ] projects             3.1 projects (auto-prepare: true, base project: hcd)
 [INFO]   [off ] networkpolicy        3.0 internode NetworkPolicy
+[INFO]   [off ] hcd-cluster          3.4 HCD cluster in project hcd
+[INFO]   [off ] janusgraph           JanusGraph on the HCD
 [TIMER] full_datastax_mc_installprocess.sh completed in <N>s
 --- stderr
 [ENV] full_datastax_mc_installprocess.sh
@@ -945,7 +951,6 @@ rc=0
 [ENV]   loaded   configs/datastax_mc_config/datastax_mc_vars.sh
 [ENV]   cluster  https://api.itz-a.example.com:6443
 --- calls
-
 
 ### scripts/install_datastax_mc_standalone/0_x_full_quick_install_script/full_datastax_mc_installprocess.sh :: list-steps :: pinned
 rc=0
@@ -964,6 +969,8 @@ rc=0
 [INFO]   [run ] details              2.4 instance details
 [INFO]   [run ] projects             3.1 projects (auto-prepare: true, base project: hcd)
 [INFO]   [off ] networkpolicy        3.0 internode NetworkPolicy
+[INFO]   [off ] hcd-cluster          3.4 HCD cluster in project hcd
+[INFO]   [off ] janusgraph           JanusGraph on the HCD
 [TIMER] full_datastax_mc_installprocess.sh completed in <N>s
 --- stderr
 [ENV] full_datastax_mc_installprocess.sh
@@ -975,7 +982,6 @@ rc=0
 --- calls
 podman ps -a --format '{{.Names}} {{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 podman machine inspect --format '{{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
-
 ### scripts/install_datastax_mc_standalone/0_x_full_quick_install_script/full_datastax_mc_installprocess.sh :: default :: flat
 rc=1
 --- stdout
@@ -993,6 +999,8 @@ rc=1
 [INFO]   [run ] details              2.4 instance details
 [INFO]   [run ] projects             3.1 projects (auto-prepare: true, base project: hcd)
 [INFO]   [off ] networkpolicy        3.0 internode NetworkPolicy
+[INFO]   [off ] hcd-cluster          3.4 HCD cluster in project hcd
+[INFO]   [off ] janusgraph           JanusGraph on the HCD
 
 ==> Skipping: 0.0 install oc (macOS, CP4D script)
 
@@ -1007,7 +1015,6 @@ rc=1
 [ERROR] Step 'helm' exited 1. Fix the cause, then re-run the same command with --from helm added.
 --- calls
 helm version --template '{{.Version}}' | cwd=<ROOT>/repo | KUBECONFIG= | OLM_UTILS_CONTAINER=olm-utils-play-v4
-
 ### scripts/install_datastax_mc_standalone/0_x_full_quick_install_script/full_datastax_mc_installprocess.sh :: default :: pinned
 rc=1
 --- stdout
@@ -1025,6 +1032,8 @@ rc=1
 [INFO]   [run ] details              2.4 instance details
 [INFO]   [run ] projects             3.1 projects (auto-prepare: true, base project: hcd)
 [INFO]   [off ] networkpolicy        3.0 internode NetworkPolicy
+[INFO]   [off ] hcd-cluster          3.4 HCD cluster in project hcd
+[INFO]   [off ] janusgraph           JanusGraph on the HCD
 
 ==> Skipping: 0.0 install oc (macOS, CP4D script)
 
@@ -1045,7 +1054,6 @@ podman machine inspect --format '{{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROO
 podman ps -a --format '{{.Names}} {{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 podman machine inspect --format '{{.State}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
 helm version --template '{{.Version}}' | cwd=<ROOT>/repo | KUBECONFIG=<ROOT>/repo/configs/clusters/itz-a/.home/.kube/config | OLM_UTILS_CONTAINER=olm-utils-play-v4-itz-a
-
 ### scripts/install_ibm_concert/0_x_full_quick_install_script/full_concert_installprocess.sh :: list-steps :: flat
 rc=0
 --- stdout

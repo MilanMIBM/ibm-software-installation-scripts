@@ -53,6 +53,10 @@ Options:
   --out FILE            Write somewhere else (default:
                         configs/datastax_mc_config/datastax_mc_vars.sh)
   --force               Overwrite an existing file (a timestamped .bak is kept)
+  --with-hcd-cluster    Also set INSTALL_HCD_CLUSTER="true": the full install then creates an
+                        HCD cluster in the base project (3.4_create_hcd_cluster.sh)
+  --with-janusgraph     Also set INSTALL_JANUSGRAPH="true": the full install then adds JanusGraph
+                        on that HCD (scripts/install_janusgraph/)
   --target-cluster NAME Write into configs/clusters/NAME (mode on, or a cluster with its folder)
   -h, --help            Show this help
 
@@ -70,6 +74,8 @@ RELEASE="mission-control"
 PLANE="control"
 ADMIN_EMAIL="admin@example.com"
 FORCE=false
+WITH_HCD_CLUSTER=false
+WITH_JANUSGRAPH=false
 
 while (( $# )); do
     case "$1" in
@@ -82,6 +88,8 @@ while (( $# )); do
         --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
         --out)         OUT_FILE="${2:?--out needs a path}"; shift 2 ;;
         --force)       FORCE=true; shift ;;
+        --with-hcd-cluster) WITH_HCD_CLUSTER=true; shift ;;
+        --with-janusgraph)  WITH_JANUSGRAPH=true; shift ;;
         -h|--help)     usage; exit 0 ;;
         *) echo "[ERROR] Unknown option: $1" >&2; usage >&2; exit 1 ;;
     esac
@@ -303,6 +311,17 @@ export MC_VECTOR_AGGREGATOR_URL=""
 # also deletes its secret (the OpenShift operator does not do this by default).
 export MC_CERT_MANAGER_OWNER_REF="true"
 EOF
+# Optional add-on toggles, appended only on request (default output unchanged).
+if ${WITH_HCD_CLUSTER} || ${WITH_JANUSGRAPH}; then
+    {
+        echo ""
+        echo "# ------------------------------------------------------------------------------"
+        echo "# Optional add-ons run by full_datastax_mc_installprocess.sh (default false)"
+        echo "# ------------------------------------------------------------------------------"
+        if ${WITH_HCD_CLUSTER}; then echo 'export INSTALL_HCD_CLUSTER="true"'; fi
+        if ${WITH_JANUSGRAPH}; then echo 'export INSTALL_JANUSGRAPH="true"'; fi
+    } >> "${_tmp}"
+fi
 mv "${_tmp}" "${OUT_FILE}"
 
 echo "[INFO] Wrote ${OUT_FILE#${REPO_ROOT}/}"

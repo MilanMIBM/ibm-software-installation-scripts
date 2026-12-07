@@ -1,0 +1,14 @@
+# ------------------------------------------------------------------------------
+# {{ install.INSTALL_LABEL }} ({{ install.INSTALL_ID }})
+# ------------------------------------------------------------------------------
+# Components (MIRROR_JANUSGRAPH_COMPONENTS, comma-separated):
+{{ components_comment }}
+# Content kinds (MIRROR_JANUSGRAPH_CONTENT, comma-separated):
+#   images   the JanusGraph server image (by digest, from version_catalog.json)
+export MIRROR_JANUSGRAPH_REGISTRY_PATH="{{ install.INSTALL_REGISTRY_PATH_DEFAULT }}"
+export MIRROR_JANUSGRAPH_COMPONENTS=""
+export MIRROR_JANUSGRAPH_CONTENT=""
+# JanusGraph versions to mirror, comma-separated; each needs a digest in
+# version_catalog.json (janusgraph.images). Empty = the catalog default.
+export MIRROR_JANUSGRAPH_VERSIONS=""
+export MIRROR_JANUSGRAPH_PATH_OVERRIDES=""

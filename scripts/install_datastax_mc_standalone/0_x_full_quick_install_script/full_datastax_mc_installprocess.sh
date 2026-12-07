@@ -44,6 +44,9 @@ DO_WAIT="${DO_WAIT:-true}"                           # 2.3 wait for all pods
 DO_DETAILS="${DO_DETAILS:-true}"                     # 2.4 instance details file
 DO_PROJECTS="${DO_PROJECTS:-true}"                   # 3.1 project auto-prepare + base project
 DO_NETWORKPOLICY="${DO_NETWORKPOLICY:-false}"        # 3.0 internode NetworkPolicy (needs projects)
+# Optional add-ons, off unless datastax_mc_vars.sh (0.0 --with-hcd-cluster / --with-janusgraph) or the caller turns them on.
+DO_HCD_CLUSTER="${DO_HCD_CLUSTER:-${INSTALL_HCD_CLUSTER:-false}}"     # 3.4 HCD cluster in the base project
+DO_JANUSGRAPH="${DO_JANUSGRAPH:-${INSTALL_JANUSGRAPH:-false}}"        # scripts/install_janusgraph on that HCD
 
 # 3.1 arguments from datastax_mc_vars.sh; projects are a control-plane concept.
 PROJECT_ARGS=()
@@ -80,6 +83,30 @@ h_step projects      "${DO_PROJECTS}"      "3.1 projects (auto-prepare: ${MC_PRO
     "${SCRIPTS_ROOT}/3_post_install/3.1_prepare_mc_projects.sh" "${PROJECT_ARGS[@]}"
 h_step networkpolicy "${DO_NETWORKPOLICY}" "3.0 internode NetworkPolicy" \
     "${SCRIPTS_ROOT}/3_post_install/3.0_apply_internode_networkpolicy.sh"
+
+# JanusGraph add-on step. Config first (0.0 --from-mc) when janusgraph_vars.sh is missing,
+# then its own full chain on the MC backend. Exit 3 there means "no HCD datacenter yet":
+# the chain already printed what to do, so this is a skip, not a failure.
+JG_ROOT="${_CP4D_REPO_ROOT}/scripts/install_janusgraph"
+JG_VARS="${JANUSGRAPH_CONFIG_DIR:-${CONFIGS_ROOT:-${_CP4D_REPO_ROOT}/configs}/janusgraph_config}/janusgraph_vars.sh"
+mc_janusgraph_step() {
+    local rc=0
+    if [[ ! -f "${JG_VARS}" ]]; then
+        zsh "${JG_ROOT}/0_initial_setup/0.0_generate_janusgraph_config.sh" --from-mc \
+            "${DATASTAX_MC_CONFIG_DIR}/datastax_mc_vars.sh" ${MCM_CLUSTER:+--target-cluster "${MCM_CLUSTER}"} || return $?
+    fi
+    env ENV_TARGET=janusgraph "${JG_ROOT}/0_x_full_quick_install_script/full_janusgraph_installprocess.sh" --backend mc || rc=$?
+    if (( rc == 3 )); then
+        echo "[INFO] JanusGraph skipped: no HCD datacenter yet (see the message above)."
+        return 0
+    fi
+    return "${rc}"
+}
+
+h_step --warn hcd-cluster "${DO_HCD_CLUSTER}" "3.4 HCD cluster in project ${MC_BASE_PROJECT:-none}" \
+    "${SCRIPTS_ROOT}/3_post_install/3.4_create_hcd_cluster.sh" --project "${MC_BASE_PROJECT:-}" --wait
+h_step --warn janusgraph  "${DO_JANUSGRAPH}"  "JanusGraph on the HCD" \
+    mc_janusgraph_step
 
 h_steps_plan
 h_steps_run

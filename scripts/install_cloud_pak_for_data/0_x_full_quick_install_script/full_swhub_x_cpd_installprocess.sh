@@ -120,5 +120,22 @@ h_step --warn swhub-control-center "${DO_SWHUB_CONTROL_CENTER}" \
     "optional Software Hub Control Center (INSTALL_SWHUB_CONTROL_CENTER in cpd_vars.sh)" \
     env ENV_TARGET=swhub_control_center "${SWHCC_DIR}/full_installprocess-swhub_control_center.sh"
 
+# Optional JanusGraph on the DataStax HCD (INSTALL_JANUSGRAPH in cpd_vars.sh, written when
+# DataStax is selected; a cpd_vars.sh without the line counts as false). Runs last and only
+# warns: the main install is finished. No HCD datacenter yet (exit 3) prints what to do next.
+DO_JANUSGRAPH="${DO_JANUSGRAPH:-${INSTALL_JANUSGRAPH:-false}}"
+JG_DIR="${_CP4D_REPO_ROOT}/scripts/install_janusgraph"
+if [[ "${DO_JANUSGRAPH}" == true && ! -f "${JANUSGRAPH_CONFIG_DIR:-${CONFIGS_ROOT}/janusgraph_config}/janusgraph_vars.sh" ]]; then
+    DO_JANUSGRAPH_CONFIG=true
+else
+    DO_JANUSGRAPH_CONFIG=false
+fi
+h_step --warn janusgraph-config "${DO_JANUSGRAPH_CONFIG}" \
+    "derive janusgraph_vars.sh from cpd_vars.sh" \
+    "${JG_DIR}/0_initial_setup/0.0_generate_janusgraph_config.sh" --from-cpd
+h_step --warn janusgraph "${DO_JANUSGRAPH}" \
+    "optional JanusGraph on HCD (INSTALL_JANUSGRAPH in cpd_vars.sh)" \
+    env ENV_TARGET=janusgraph "${JG_DIR}/0_x_full_quick_install_script/full_janusgraph_installprocess.sh" --backend wxd
+
 h_steps_plan
 h_steps_run

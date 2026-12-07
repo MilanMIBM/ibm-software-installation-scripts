@@ -49,6 +49,10 @@ def _():
         render_swhcc_vars,
         write_vars_file,
     )
+    from src.helpers.janusgraph_cpd_notebook import (
+        janusgraph_available,
+        render_janusgraph_vars,
+    )
 
     return (
         cp4d_component_id_records,
@@ -62,6 +66,8 @@ def _():
         default_swhub_control_center_separate_cluster,
         default_swhub_control_center_setup,
         image_group_id_records,
+        janusgraph_available,
+        render_janusgraph_vars,
         render_swhcc_vars,
         render_template_from_environment,
         sortable_kv,
@@ -305,6 +311,13 @@ def _():
         "swhcc_indicator": "Deploy the **other workloads indicator**, so the other workloads account shows requests and usage? *Unsupported by IBM.*",
         "swhcc_cluster": "**Where does Control Center run?**",
         "swhcc_oauth_secret": "**OAuth client secret:**",
+        "janusgraph_enable": "Link a **JanusGraph** server to the DataStax HCD? *Optional, community-supported graph database on HCD 2.0+.*",
+        "janusgraph_chain": "Install it at the **end of the main install**? *Otherwise run scripts/install_janusgraph/ on its own. Needs an HCD datacenter by then.*",
+        "janusgraph_name": "**Instance name:**",
+        "janusgraph_namespace": "**Namespace:**",
+        "janusgraph_graphs": "**Graphs to create** (comma separated, each becomes a keyspace):",
+        "janusgraph_index": "**Mixed-index backend** (an existing OpenSearch/Elasticsearch can be attached later):",
+        "janusgraph_endpoint": "**Gremlin endpoint:**",
         "install_run_mode": "**Where do the install chains run?**",
     }
     return (widget_labels,)
@@ -789,6 +802,151 @@ def _(
         )
     mo.vstack([swhcc_enable_checkbox.center(), _accordion], gap=1)
     return
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_enable_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("janusgraph_enable"), value=False
+    )
+    return (janusgraph_enable_checkbox,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_chain_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("janusgraph_chain"), value=True
+    )
+    return (janusgraph_chain_checkbox,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_name_input = mo.ui.text(
+        label=widget_labels.get("janusgraph_name"), value="janusgraph", debounce=300
+    )
+    return (janusgraph_name_input,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_namespace_input = mo.ui.text(
+        label=widget_labels.get("janusgraph_namespace"), value="janusgraph", debounce=300
+    )
+    return (janusgraph_namespace_input,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_graphs_input = mo.ui.text(
+        label=widget_labels.get("janusgraph_graphs"), value="graph", debounce=300
+    )
+    return (janusgraph_graphs_input,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_index_select = mo.ui.dropdown(
+        label=widget_labels.get("janusgraph_index"),
+        options={"None (composite indexes only)": "none", "Lucene (single replica)": "lucene"},
+        value="None (composite indexes only)",
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (janusgraph_index_select,)
+
+
+@app.cell
+def _(widget_labels):
+    janusgraph_endpoint_select = mo.ui.dropdown(
+        label=widget_labels.get("janusgraph_endpoint"),
+        options={
+            "In the cluster only (Default)": "local",
+            "Public Route": "public",
+            "Both": "both",
+        },
+        value="In the cluster only (Default)",
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (janusgraph_endpoint_select,)
+
+
+@app.cell
+def _(
+    install_component_table_1,
+    install_component_table_2,
+    janusgraph_chain_checkbox,
+    janusgraph_enable_checkbox,
+    janusgraph_endpoint_select,
+    janusgraph_graphs_input,
+    janusgraph_index_select,
+    janusgraph_name_input,
+    janusgraph_namespace_input,
+    janusgraph_available,
+    widget_width,
+):
+    # Offered only when an HCD is part of the install (watsonx.data Premium or Mission Control).
+    _selected = ",".join(
+        item["component_id"]
+        for item in install_component_table_1.value + install_component_table_2.value
+    )
+    janusgraph_offered = janusgraph_available(_selected)
+    _accordion = ""
+    if janusgraph_offered and janusgraph_enable_checkbox.value:
+        _accordion = mo.accordion(
+            items={
+                "*JanusGraph on DataStax HCD* ***(optional)***": mo.vstack(
+                    [
+                        janusgraph_chain_checkbox,
+                        janusgraph_name_input,
+                        janusgraph_namespace_input,
+                        janusgraph_graphs_input,
+                        janusgraph_index_select.style({"width": widget_width}),
+                        janusgraph_endpoint_select.style({"width": widget_width}),
+                    ],
+                    gap=1,
+                )
+            },
+            multiple=True,
+        )
+    mo.vstack(
+        [janusgraph_enable_checkbox.center() if janusgraph_offered else "", _accordion],
+        gap=1,
+    )
+    return (janusgraph_offered,)
+
+
+@app.cell
+def _(
+    block_storage_class_select,
+    cluster_password_input,
+    cluster_token_input,
+    cluster_url_input,
+    cluster_username_input,
+    cp4d_install_project_naming,
+    janusgraph_endpoint_select,
+    janusgraph_graphs_input,
+    janusgraph_index_select,
+    janusgraph_name_input,
+    janusgraph_namespace_input,
+):
+    janusgraph_settings = {
+        "name": janusgraph_name_input.value,
+        "namespace": janusgraph_namespace_input.value,
+        "graphs": janusgraph_graphs_input.value,
+        "index_backend": janusgraph_index_select.value,
+        "endpoint_mode": janusgraph_endpoint_select.value,
+        "backend": "wxd",
+        "hcd_namespace": cp4d_install_project_naming.get("PROJECT_CPD_INST_OPERANDS", ""),
+        "storage_class": block_storage_class_select.value,
+        "ocp_url": cluster_url_input.value,
+        "ocp_username": cluster_username_input.value,
+        "ocp_password": cluster_password_input.value,
+        "ocp_token": cluster_token_input.value,
+        "store_vault": "true",
+    }
+    return (janusgraph_settings,)
 
 
 @app.cell
@@ -1416,6 +1574,46 @@ def _(render_swhcc_vars, run_button, swhcc_enable_checkbox, swhcc_settings):
 
 
 @app.cell
+def _(
+    janusgraph_enable_checkbox,
+    janusgraph_offered,
+    janusgraph_settings,
+    render_janusgraph_vars,
+    run_button,
+):
+    janusgraph_active = bool(janusgraph_offered and janusgraph_enable_checkbox.value)
+    try:
+        rendered_variables_file_janusgraph = (
+            render_janusgraph_vars(janusgraph_settings)
+            if run_button.value and janusgraph_active
+            else ""
+        )
+        janusgraph_render_error = ""
+    except ValueError as _err:
+        rendered_variables_file_janusgraph = ""
+        janusgraph_render_error = str(_err)
+    return (
+        janusgraph_active,
+        janusgraph_render_error,
+        rendered_variables_file_janusgraph,
+    )
+
+
+@app.cell
+def _(janusgraph_active, rendered_variables_file_janusgraph):
+    janusgraph_vars_template_editor = mo.ui.code_editor(
+        label="> **Edit your janusgraph_vars.sh file template.** \n",
+        value=rendered_variables_file_janusgraph,
+        language="bash",
+        show_copy_button=True,
+        theme="dark",
+        max_height=1000,
+        disabled=(not janusgraph_active),
+    )
+    return (janusgraph_vars_template_editor,)
+
+
+@app.cell
 def _(rendered_variables_file_swhcc, swhcc_enable_checkbox):
     swhcc_vars_template_editor = mo.ui.code_editor(
         label="> **Edit your swhub_control_center_vars.sh file template.** \n",
@@ -1433,6 +1631,9 @@ def _(rendered_variables_file_swhcc, swhcc_enable_checkbox):
 def _(
     cpd_vars_template_editor,
     inst_options_template_editor,
+    janusgraph_active,
+    janusgraph_render_error,
+    janusgraph_vars_template_editor,
     save_file_stack,
     swhcc_enable_checkbox,
     swhcc_vars_template_editor,
@@ -1442,6 +1643,10 @@ def _(
             cpd_vars_template_editor,
             inst_options_template_editor,
             swhcc_vars_template_editor if swhcc_enable_checkbox.value else "",
+            janusgraph_vars_template_editor if janusgraph_active else "",
+            mo.callout(mo.md(f"**JanusGraph settings:** {janusgraph_render_error}"), kind="danger")
+            if janusgraph_render_error
+            else "",
             save_file_stack,
         ]
     )
@@ -1624,6 +1829,7 @@ def _(
     cpd_vars_filename,
     inst_options_filename,
     install_options_addon,
+    janusgraph_active,
     mcm_target,
     swhcc_enable_checkbox,
 ):
@@ -1638,7 +1844,8 @@ def _(
                 ["swhub_control_center/swhub_control_center_vars.sh"]
                 if swhcc_enable_checkbox.value
                 else []
-            ),
+            )
+            + (["janusgraph_config/janusgraph_vars.sh"] if janusgraph_active else []),
         )
     )
     return
@@ -1801,8 +2008,12 @@ def _(
     inst_options_filename,
     inst_options_template_editor,
     install_options_addon,
+    janusgraph_active,
+    janusgraph_settings,
+    janusgraph_vars_template_editor,
     mcm_overwrite_checkbox,
     mcm_target,
+    render_janusgraph_vars,
     render_swhcc_vars,
     render_template_from_environment,
     save_to_config_dir_button,
@@ -1863,6 +2074,21 @@ def _(
                 swhcc_vars_template_editor.value or render_swhcc_vars(swhcc_settings),
             )
             _saved.append(_swhcc_path)
+
+        # configs/janusgraph_config/ is a sibling of the CP4D folder (per cluster in multi-cluster mode).
+        if janusgraph_active:
+            _jg_path = os.path.join(
+                os.path.dirname(os.path.abspath(_config_dir)),
+                "janusgraph_config",
+                "janusgraph_vars.sh",
+            )
+            write_vars_file(
+                _jg_path,
+                janusgraph_vars_template_editor.value
+                or render_janusgraph_vars(janusgraph_settings),
+            )
+            os.chmod(_jg_path, 0o600)
+            _saved.append(_jg_path)
 
         _notes = mcm_nb.finish_save(mcm_target)
 

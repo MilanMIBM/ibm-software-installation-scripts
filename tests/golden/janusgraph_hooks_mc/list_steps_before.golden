@@ -1,0 +1,14 @@
+[INFO] Steps:
+[INFO]   [off ] oc                   0.0 install oc (macOS, CP4D script)
+[INFO]   [run ] helm                 0.1 helm for Mission Control
+[INFO]   [run ] cert-manager         1.0 cert-manager operator
+[INFO]   [run ] preflight            1.1 preflight
+[INFO]   [run ] namespace            1.2 namespace and pull secrets
+[INFO]   [run ] label-nodes          1.3 platform node labels
+[INFO]   [run ] scc                  1.4 SCC (nonroot-v2)
+[INFO]   [run ] install              2.1 install Mission Control 1.21.2 (control plane)
+[INFO]   [run ] route                2.2 UI Route
+[INFO]   [run ] wait                 2.3 wait for Mission Control
+[INFO]   [run ] details              2.4 instance details
+[INFO]   [run ] projects             3.1 projects (auto-prepare: true, base project: hcd)
+[INFO]   [off ] networkpolicy        3.0 internode NetworkPolicy

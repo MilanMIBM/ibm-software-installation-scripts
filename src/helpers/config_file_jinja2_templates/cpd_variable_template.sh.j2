@@ -254,6 +254,9 @@ export PREP_EDB="true"
 {% endif -%}
 {% if 'watsonx_data_premium' in components_to_install_str.split(',') or 'datastax_mc' in components_to_install_str.split(',') -%}
 export PREP_DATASTAX="true"
+# true: install the optional JanusGraph server on this HCD at the end of
+# full_swhub_x_cpd_installprocess.sh. Its settings are in janusgraph_config/janusgraph_vars.sh.
+export INSTALL_JANUSGRAPH="{{ ((janusgraph_enable_checkbox is defined and janusgraph_enable_checkbox.value) and (janusgraph_chain_checkbox is defined and janusgraph_chain_checkbox.value)) | lower }}"
 {% endif -%}
 {% if 'planning_analytics' in components_to_install_str.split(',') -%}
 export PREP_PA="true"
