@@ -14,6 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
 source "${_CP4D_REPO_ROOT}/src/helpers/version_resolver.sh"
+source "${_CP4D_REPO_ROOT}/src/helpers/prereq_operator_versions.sh"
+pov_script_args "Installs the Node Feature Discovery operator (SKIP_GPU_OPERATORS_INSTALL steers it)." nfd -- "$@"
 
 # SKIP_GPU_OPERATORS_INSTALL (shared by 2.2.1 NFD and 2.2.2 NVIDIA GPU Operator):
 #   auto (default from 2.2_install_prerequisite_operators.sh) - install only when
@@ -25,8 +27,10 @@ cp4d_prereq_gate gpu SKIP_GPU_OPERATORS_INSTALL "the GPU operators (NFD + NVIDIA
 eval "${OC_LOGIN}"
 
 NAMESPACE="openshift-nfd"
-# The catalog's default channel (PackageManifest); "stable" when it cannot be read.
-CHANNEL="$(vr_operator_channel nfd)"
+# NFD_OPERATOR_CHANNEL / NFD_OPERATOR_VERSION (cpd_vars.sh or --nfd-operator-*) win;
+# else the catalog's default channel ("stable" when it cannot be read), no pin.
+pov_resolve nfd nfd "" -- vr_operator_channel nfd || exit 1
+CHANNEL="${POV_CHANNEL}"
 TIMEOUT=300
 
 # --- Existing-install handling -------------------------------------------------
@@ -34,6 +38,9 @@ TIMEOUT=300
 # operators share this namespace on some clusters and report Succeeded on their
 # own, which would make a never-installed NFD look present and skip the install.
 NFD_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "nfd")"
+
+# A version pin: done when NFD runs the pinned CSV, or runs another one (left as it is).
+pov_pin_done "${NAMESPACE}" "nfd" "NFD Operator" "${NFD_PHASE}" && exit 0
 
 if [[ "${NFD_PHASE}" == "Succeeded" ]]; then
   CHANNEL_STATE="$(cp4d_reconcile_subscription_channel "${NAMESPACE}" "nfd" "${CHANNEL}")" || {
@@ -81,11 +88,14 @@ metadata:
   namespace: ${NAMESPACE}
 spec:
   channel: "${CHANNEL}"
-  installPlanApproval: Automatic
+$(pov_subscription_lines Automatic)
   name: nfd
   source: redhat-operators
   sourceNamespace: openshift-marketplace
 EOF
+if [[ -n "${POV_CSV}" ]]; then
+  pov_approve_installplan "${NAMESPACE}" "${POV_CSV}" "${TIMEOUT}"
+fi
 
 echo "Waiting for NFD controller pod to become ready (timeout: ${TIMEOUT}s)..."
 ELAPSED=0

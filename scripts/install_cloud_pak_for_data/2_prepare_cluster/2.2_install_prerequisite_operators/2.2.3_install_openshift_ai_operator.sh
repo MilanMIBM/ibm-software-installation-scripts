@@ -14,6 +14,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
 source "${_CP4D_REPO_ROOT}/src/helpers/version_resolver.sh"
+source "${_CP4D_REPO_ROOT}/src/helpers/prereq_operator_versions.sh"
+pov_script_args "Installs Red Hat OpenShift AI (and, for RHOAI 2.x, Service Mesh). SKIP_RHOAI_INSTALL and
+RHOAI_CREATE_DSC steer it (see the comments in this script)." rhoai service-mesh -- "$@"
 
 # --- Switches ------------------------------------------------------------------
 # SKIP_RHOAI_INSTALL controls the whole script (RHOAI operator + Service Mesh):
@@ -59,14 +62,20 @@ NAMESPACE="redhat-ods-operator"
 SERVICE_MESH_VERSION="${SERVICE_MESH_VERSION:-$(cp4d_default_service_mesh_version)}"
 TIMEOUT=300
 
-# RHOAI channel for this Software Hub release: the pin in version_catalog.json
-# (IBM docs: 5.3.x / 5.4.0 stay on RHOAI 2.25, while the marketplace default is
-# now stable-3.x, a major-version jump), used only when the cluster's catalog
-# offers it. Otherwise the old map / the catalog's default channel
-# (legacy_rhoai_channel in src/helpers/legacy_version_resolution.sh).
-CHANNEL_VERSION="$(vr_rhoai_channel "${VERSION}")"
+# RHOAI channel and version for this Software Hub release. RHOAI_OPERATOR_CHANNEL /
+# RHOAI_OPERATOR_VERSION (cpd_vars.sh, or --rhoai-operator-channel / -version) win.
+# Otherwise the pins in version_catalog.json (5.4.0: stable-3.5, version 3.5.4;
+# 5.3.x: stable-2.25), the channel used only when the cluster's catalog offers it,
+# else the old map / the catalog's default channel (legacy_rhoai_channel in
+# src/helpers/legacy_version_resolution.sh) - and a default version pin that
+# channel lacks is dropped. A version pin installs exactly that CSV (startingCSV,
+# Manual approval); see src/helpers/prereq_operator_versions.sh.
+pov_resolve rhoai rhods-operator "$(vr_rhoai_version "${VERSION}")" -- vr_rhoai_channel "${VERSION}" || exit 1
+CHANNEL_VERSION="${POV_CHANNEL}"
+RHOAI_PIN_CSV="${POV_CSV}"
+RHOAI_TARGET_VERSION="${POV_TARGET_VERSION}"
 
-echo "[INFO] CP4D VERSION=${VERSION} -> RHOAI channel=${CHANNEL_VERSION}"
+echo "[INFO] CP4D VERSION=${VERSION} -> RHOAI channel=${CHANNEL_VERSION}${RHOAI_PIN_CSV:+, pinned to ${RHOAI_PIN_CSV}}"
 
 # --- Existing-install handling -------------------------------------------------
 # Three outcomes are possible when RHOAI is already present:
@@ -92,6 +101,14 @@ if [[ "${RHOAI_CSV_PHASE}" == "Succeeded" ]]; then
     DSC_READY="True"
   fi
 
+  if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" && -n "${RHOAI_PIN_CSV}" ]]; then
+    # A version pin: the installed CSV either is the pin, or is left as it is.
+    if pov_pin_conflict "${NAMESPACE}" "rhods-operator" "Red Hat OpenShift AI"; then
+      exit 0
+    fi
+    echo "[INFO] RHOAI already installed at ${RHOAI_PIN_CSV} and ${HEALTHY_DESC}, skipping."
+    exit 0
+  fi
   if [[ "${DSCI_PHASE}" == "Ready" && "${DSC_READY}" == "True" ]]; then
     # A different channel family (stable -> fast) or major version is not an
     # in-place upgrade OLM can roll, so the helper fails. RHOAI is healthy, so
@@ -131,8 +148,15 @@ oc new-project "${NAMESPACE}" 2>/dev/null || echo "[INFO] Project ${NAMESPACE} a
 # so a blind `oc apply` of a named group would add a second one rather than update it.
 cp4d_ensure_operatorgroup "${NAMESPACE}" "rhods-operator"
 
-# Create the Subscription
-oc apply -f - <<EOF
+# Create the Subscription - unless a version is pinned and RHOAI is already
+# installed at another CSV (an unhealthy install mid-way): re-pointing it could
+# strand OLM (e.g. a 2.25 CSV on a 3.x channel has no upgrade path), so it is left
+# as it is and the DSCInitialization / DataScienceCluster are reconciled on it.
+if pov_pin_conflict "${NAMESPACE}" "rhods-operator" "Red Hat OpenShift AI"; then
+  RHOAI_TARGET_VERSION="$(oc get clusterserviceversions.operators.coreos.com -n "${NAMESPACE}" \
+    "$(pov_installed_csv "${NAMESPACE}" "rhods-operator")" -o jsonpath='{.spec.version}' 2>/dev/null || true)"
+else
+  oc apply -f - <<EOF
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -141,6 +165,7 @@ metadata:
 spec:
   name: rhods-operator
   channel: "${CHANNEL_VERSION}"
+$(pov_subscription_lines)
   source: redhat-operators
   sourceNamespace: openshift-marketplace
   config:
@@ -148,34 +173,57 @@ spec:
       - name: "DISABLE_DSC_CONFIG"
         value: "true"
 EOF
-
-
-# --- Service Mesh Install ---
-# Installs cluster-wide into openshift-operators; the global OperatorGroup already exists.
-if [[ "${SERVICE_MESH_VERSION}" == "3" ]]; then
-  SM_OPERATOR="servicemeshoperator3"
-  SM_CHANNEL="$(vr_operator_channel "${SM_OPERATOR}")"
-  echo "[INFO] Installing Red Hat OpenShift Service Mesh 3..."
-elif [[ "${SERVICE_MESH_VERSION}" == "2" ]]; then
-  SM_OPERATOR="servicemeshoperator"
-  SM_CHANNEL="$(vr_operator_channel "${SM_OPERATOR}")"
-  echo "[INFO] Installing Red Hat OpenShift Service Mesh 2..."
-else
-  echo "[ERROR] Unsupported SERVICE_MESH_VERSION=${SERVICE_MESH_VERSION}. Must be 2 or 3." >&2
-  exit 1
+  if [[ -n "${RHOAI_PIN_CSV}" ]]; then
+    pov_approve_installplan "${NAMESPACE}" "${RHOAI_PIN_CSV}" "${TIMEOUT}"
+  fi
 fi
 
-# Match the CSV by its real name prefix. The CSV is named servicemeshoperator.v2.x
-# / servicemeshoperator3.v3.x, and "servicemeshoperator" is a strict prefix of
-# "servicemeshoperator3", so a bare prefix test for v2 also matches an installed
-# v3 and would skip the v2 install. Anchor on the version separator to keep the
-# two apart.
-SM_CSV_PHASE="$(cp4d_csv_phase openshift-operators "${SM_OPERATOR}\\.")"
+# RHOAI major version being installed: the pin / the channel's newest CSV, else
+# the channel name (stable-3.5 -> 3). 3.x needs no Service Mesh from here and
+# takes the v2 DSCInitialization / DataScienceCluster below.
+if [[ -z "${RHOAI_TARGET_VERSION}" && "${CHANNEL_VERSION}" =~ '-v?([0-9]+)(\.|$)' ]]; then
+  RHOAI_TARGET_VERSION="${match[1]}"
+fi
+RHOAI_MAJOR="${${RHOAI_TARGET_VERSION#v}%%.*}"
+[[ "${RHOAI_MAJOR}" == <-> ]] || RHOAI_MAJOR=2
 
-if [[ "${SM_CSV_PHASE}" == "Succeeded" ]]; then
-  echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator already installed, skipping."
+
+# --- Service Mesh Install (RHOAI 2.x only) ---
+# RHOAI 3.x drops the DSCI serviceMesh setting; its Gateway API ingress makes the
+# OpenShift ingress operator install servicemeshoperator3 itself (a Subscription
+# of the same name, Manual approval), so installing it here would collide.
+# 2.2.3.x_install_servicemesh_only.sh still installs it on its own if needed.
+if (( RHOAI_MAJOR >= 3 )); then
+  echo "[INFO] RHOAI ${RHOAI_TARGET_VERSION} (3.x) needs no Service Mesh from this script - skipping it."
 else
-  oc apply -f - <<EOF
+  # Installs cluster-wide into openshift-operators; the global OperatorGroup already exists.
+  if [[ "${SERVICE_MESH_VERSION}" == "3" ]]; then
+    SM_OPERATOR="servicemeshoperator3"
+  elif [[ "${SERVICE_MESH_VERSION}" == "2" ]]; then
+    SM_OPERATOR="servicemeshoperator"
+  else
+    echo "[ERROR] Unsupported SERVICE_MESH_VERSION=${SERVICE_MESH_VERSION}. Must be 2 or 3." >&2
+    exit 1
+  fi
+  # SERVICE_MESH_OPERATOR_CHANNEL / _VERSION win; else the catalog's default channel.
+  pov_resolve service-mesh "${SM_OPERATOR}" "" -- vr_operator_channel "${SM_OPERATOR}" || exit 1
+  SM_CHANNEL="${POV_CHANNEL}"
+  echo "[INFO] Installing Red Hat OpenShift Service Mesh ${SERVICE_MESH_VERSION}..."
+
+  # Match the CSV by its real name prefix. The CSV is named servicemeshoperator.v2.x
+  # / servicemeshoperator3.v3.x, and "servicemeshoperator" is a strict prefix of
+  # "servicemeshoperator3", so a bare prefix test for v2 also matches an installed
+  # v3 and would skip the v2 install. Anchor on the version separator to keep the
+  # two apart.
+  SM_CSV_PHASE="$(cp4d_csv_phase openshift-operators "${SM_OPERATOR}\\.")"
+
+  if [[ "${SM_CSV_PHASE}" == "Succeeded" ]]; then
+    pov_pin_conflict openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}" || true
+    echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator already installed, skipping."
+  elif pov_pin_conflict openshift-operators "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}"; then
+    :
+  else
+    oc apply -f - <<EOF
 apiVersion: operators.coreos.com/v1alpha1
 kind: Subscription
 metadata:
@@ -183,14 +231,19 @@ metadata:
   namespace: openshift-operators
 spec:
   channel: ${SM_CHANNEL}
+$(pov_subscription_lines)
   name: ${SM_OPERATOR}
   source: redhat-operators
   sourceNamespace: openshift-marketplace
 EOF
+    if [[ -n "${POV_CSV}" ]]; then
+      pov_approve_installplan openshift-operators "${POV_CSV}" "${TIMEOUT}"
+    fi
 
-  echo "Waiting for Service Mesh ${SERVICE_MESH_VERSION} CSV to reach Succeeded (timeout: ${TIMEOUT}s)..."
-  cp4d_wait_for_csv openshift-operators "${SM_OPERATOR}\\." "${TIMEOUT}"
-  echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator installed successfully."
+    echo "Waiting for Service Mesh ${SERVICE_MESH_VERSION} CSV to reach Succeeded (timeout: ${TIMEOUT}s)..."
+    cp4d_wait_for_csv openshift-operators "${SM_OPERATOR}\\." "${TIMEOUT}"
+    echo "[INFO] Service Mesh ${SERVICE_MESH_VERSION} operator installed successfully."
+  fi
 fi
 
 #---
@@ -219,9 +272,34 @@ oc wait pod \
 echo "rhods-operator pod is Running."
 oc get pods -n "${NAMESPACE}"
 
-# Create DSCInitialization
+# The version the operator actually runs decides the API shape below.
+RHOAI_RUNNING_VERSION="$(oc get clusterserviceversions.operators.coreos.com -n "${NAMESPACE}" -o json 2>/dev/null \
+  | jq -r 'first(.items[] | select(.metadata.name | startswith("rhods-operator.")) | select(.status.phase == "Succeeded") | .spec.version) // empty' 2>/dev/null || true)"
+if [[ -n "${RHOAI_RUNNING_VERSION}" ]]; then
+  RHOAI_MAJOR="${${RHOAI_RUNNING_VERSION#v}%%.*}"
+  echo "[INFO] RHOAI operator ${RHOAI_RUNNING_VERSION} is running."
+fi
+
+# Create DSCInitialization. RHOAI 3.x: v2 API, no serviceMesh (Service Mesh is gone
+# from the DSCI; KServe runs RawDeployment / "Standard" without Istio).
 echo "Creating DSCInitialization..."
-oc apply -f - <<EOF
+if (( RHOAI_MAJOR >= 3 )); then
+  oc apply -f - <<EOF
+apiVersion: dscinitialization.opendatahub.io/v2
+kind: DSCInitialization
+metadata:
+  name: default-dsci
+spec:
+  applicationsNamespace: redhat-ods-applications
+  monitoring:
+    managementState: Managed
+    namespace: redhat-ods-monitoring
+  trustedCABundle:
+    managementState: Managed
+    customCABundle: ""
+EOF
+else
+  oc apply -f - <<EOF
 apiVersion: dscinitialization.opendatahub.io/v1
 kind: DSCInitialization
 metadata:
@@ -237,6 +315,7 @@ spec:
     managementState: Managed
     customCABundle: ""
 EOF
+fi
 
 # Wait for DSCInitialization to be Ready
 echo "Waiting for DSCInitialization to reach Ready phase..."
@@ -264,8 +343,38 @@ if [[ "${CREATE_DSC}" != "true" ]]; then
   exit 0
 fi
 
-# Create DataScienceCluster
+# Create DataScienceCluster. RHOAI 3.x (v2 API): datasciencepipelines is now
+# aipipelines; CodeFlare, ModelMesh and KServe serverless (Knative) are gone, and
+# KServe always runs RawDeployment - the service type is rawDeploymentServiceConfig
+# (Headless, as 2.x created it; IBM's IFM reaches <name>-predictor either way).
 echo "Creating DataScienceCluster..."
+if (( RHOAI_MAJOR >= 3 )); then
+  oc apply -f - <<EOF
+apiVersion: datasciencecluster.opendatahub.io/v2
+kind: DataScienceCluster
+metadata:
+  name: default-dsc
+spec:
+  components:
+    aipipelines:
+      managementState: Managed
+    dashboard:
+      managementState: Managed
+    kserve:
+      managementState: Managed
+      rawDeploymentServiceConfig: Headless
+    kueue:
+      managementState: Removed
+    ray:
+      managementState: Removed
+    trainingoperator:
+      managementState: Managed
+    trustyai:
+      managementState: Removed
+    workbenches:
+      managementState: Managed
+EOF
+else
 oc apply -f - <<EOF
 apiVersion: datasciencecluster.opendatahub.io/v1
 kind: DataScienceCluster
@@ -298,6 +407,7 @@ spec:
     workbenches:
       managementState: Managed
 EOF
+fi
 
 # Wait for DataScienceCluster to be Ready
 echo "Waiting for DataScienceCluster default-dsc to reach Ready phase..."

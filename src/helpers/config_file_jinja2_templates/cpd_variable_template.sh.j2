@@ -195,6 +195,24 @@ export INSTALL_OPTIONS_FILE="{{ inst_options_filename }}"
 {% endif -%}
 
 # ------------------------------------------------------------------------------
+# Prerequisite operator versions (2.2_install_prerequisite_operators)
+# ------------------------------------------------------------------------------
+# Leave unset for the defaults: each operator's catalog default channel and newest
+# CSV, except OpenShift AI, which follows version_catalog.json (5.4.0: channel
+# stable-3.5, version 3.5.4). A version pins that exact CSV (startingCSV + Manual
+# approval); "latest" drops a default pin. An operator already installed at another
+# version is left as it is. The flags --<nfd|gpu|rhoai|service-mesh>-operator-<channel|version>
+# on the 2.2 scripts and the full install override these for one run.
+# export NFD_OPERATOR_CHANNEL=""
+# export NFD_OPERATOR_VERSION=""
+# export GPU_OPERATOR_CHANNEL=""
+# export GPU_OPERATOR_VERSION=""
+# export RHOAI_OPERATOR_CHANNEL=""            # e.g. stable-3.5 / stable-2.25
+# export RHOAI_OPERATOR_VERSION=""            # e.g. 3.5.4 / 2.25.13 / latest
+# export SERVICE_MESH_OPERATOR_CHANNEL=""
+# export SERVICE_MESH_OPERATOR_VERSION=""
+
+# ------------------------------------------------------------------------------
 # License Entitlements
 # ------------------------------------------------------------------------------
 

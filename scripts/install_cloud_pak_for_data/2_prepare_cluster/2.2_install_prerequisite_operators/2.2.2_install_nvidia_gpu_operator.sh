@@ -13,6 +13,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 # --- Universal env load: walk up to repo root (env_bootstrap.sh), source it once ---
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
+source "${_CP4D_REPO_ROOT}/src/helpers/prereq_operator_versions.sh"
+pov_script_args "Installs the NVIDIA GPU Operator (SKIP_GPU_OPERATORS_INSTALL steers it)." gpu -- "$@"
 
 # SKIP_GPU_OPERATORS_INSTALL (shared by 2.2.1 NFD and 2.2.2 NVIDIA GPU Operator):
 #   auto (default from 2.2_install_prerequisite_operators.sh) - install only when
@@ -28,10 +30,16 @@ TIMEOUT=120
 
 # Resolve channel and startingCSV dynamically. This has to happen before the
 # existing-install check so the channel comparison has a target to compare to.
+# GPU_OPERATOR_CHANNEL / GPU_OPERATOR_VERSION (cpd_vars.sh or --gpu-operator-*)
+# win; else the catalog's default channel and its newest CSV.
 echo "Resolving GPU Operator channel and CSV from marketplace..."
-CHANNEL=$(oc get packagemanifest gpu-operator-certified \
-  -n openshift-marketplace \
-  -o jsonpath='{.status.defaultChannel}')
+_gpu_default_channel() {
+  oc get packagemanifest gpu-operator-certified \
+    -n openshift-marketplace \
+    -o jsonpath='{.status.defaultChannel}'
+}
+pov_resolve gpu gpu-operator-certified "" -- _gpu_default_channel || exit 1
+CHANNEL="${POV_CHANNEL}"
 echo "  channel: ${CHANNEL}"
 
 # --- Existing-install handling -------------------------------------------------
@@ -40,6 +48,9 @@ echo "  channel: ${CHANNEL}"
 # the script - it reported "skipping" and left the cluster broken. Branch on the
 # CSV phase instead, so only a genuinely healthy install is skipped.
 GPU_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "gpu-operator-certified")"
+
+# A version pin: done when the operator runs the pinned CSV, or runs another one (left as it is).
+pov_pin_done "${NAMESPACE}" "gpu-operator-certified" "NVIDIA GPU Operator" "${GPU_PHASE}" && exit 0
 
 if [[ "${GPU_PHASE}" == "Succeeded" ]]; then
   CHANNEL_STATE="$(cp4d_reconcile_subscription_channel "${NAMESPACE}" "gpu-operator-certified" "${CHANNEL}")" || {
@@ -87,10 +98,14 @@ cp4d_ensure_namespace "${NAMESPACE}" "openshift.io/cluster-monitoring=true"
 # OLM fail every CSV in the namespace (TooManyOperatorGroups).
 cp4d_ensure_operatorgroup "${NAMESPACE}" "nvidia-gpu-operator-group" "${NAMESPACE}"
 
-STARTING_CSV=$(oc get packagemanifests/gpu-operator-certified \
-  -n openshift-marketplace \
-  -ojson | jq -r --arg ch "${CHANNEL}" \
-  '.status.channels[] | select(.name == $ch) | .currentCSV')
+if [[ -n "${POV_CSV}" ]]; then
+  STARTING_CSV="${POV_CSV}"
+else
+  STARTING_CSV=$(oc get packagemanifests/gpu-operator-certified \
+    -n openshift-marketplace \
+    -ojson | jq -r --arg ch "${CHANNEL}" \
+    '.status.channels[] | select(.name == $ch) | .currentCSV')
+fi
 echo "  startingCSV: ${STARTING_CSV}"
 
 # startingCSV only pins where OLM BEGINS resolving, and it is meaningful only on
@@ -110,14 +125,25 @@ echo "  startingCSV: ${STARTING_CSV}"
   echo "  name: gpu-operator-certified"
   echo "  source: certified-operators"
   echo "  sourceNamespace: openshift-marketplace"
-  if [[ -z "${GPU_PHASE}" ]]; then
+  if [[ -z "${GPU_PHASE}" || -n "${POV_CSV}" ]]; then
     echo "  startingCSV: \"${STARTING_CSV}\""
   fi
 } | oc apply -f -
 
+# A version pin: approve only the InstallPlan carrying the pinned CSV.
+INSTALL_PLAN=""
+if [[ -n "${POV_CSV}" ]]; then
+  pov_approve_installplan "${NAMESPACE}" "${POV_CSV}" 300 || {
+    echo "[WARN] No InstallPlan for ${POV_CSV} in ${NAMESPACE} after 5 minutes, continuing."
+    exit 0
+  }
+  INSTALL_PLAN="pinned"
+fi
+
 # Wait for the InstallPlan to appear then approve it
 echo "Waiting for InstallPlan to be created..."
 for i in $(seq 1 30); do
+  [[ -n "${INSTALL_PLAN:-}" ]] && break
   INSTALL_PLAN=$(oc get installplan -n "${NAMESPACE}" -oname 2>/dev/null | head -1)
   [[ -n "${INSTALL_PLAN}" ]] && break
   sleep 10
@@ -128,10 +154,12 @@ if [[ -z "${INSTALL_PLAN:-}" ]]; then
   exit 0
 fi
 
-echo "Approving InstallPlan: ${INSTALL_PLAN}"
-oc patch "${INSTALL_PLAN}" -n "${NAMESPACE}" \
-  --type merge \
-  --patch '{"spec":{"approved":true}}'
+if [[ "${INSTALL_PLAN}" != "pinned" ]]; then
+  echo "Approving InstallPlan: ${INSTALL_PLAN}"
+  oc patch "${INSTALL_PLAN}" -n "${NAMESPACE}" \
+    --type merge \
+    --patch '{"spec":{"approved":true}}'
+fi
 
 echo "Waiting for GPU Operator pod to become ready (timeout: ${TIMEOUT}s)..."
 ELAPSED=0

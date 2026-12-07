@@ -36,7 +36,13 @@ CURRENT_DIR="$(cd "$(dirname "$0")" && pwd)"
 # so the numbered step folders are one level up, in scripts/install_cloud_pak_for_data/.
 SCRIPTS_ROOT="$(cd "${CURRENT_DIR}/.." && pwd)"
 
+# The prerequisite operators' channel / version options (--rhoai-operator-version
+# 3.5.4, ...) go to the prereq-operators step; the rest are step options.
+source "${_CP4D_REPO_ROOT}/src/helpers/prereq_operator_versions.sh"
+pov_parse_args "$@" || exit 2
+set -- "${reply[@]}"
 h_steps_parse --strict "$@"
+H_STEPS_USAGE="$(pov_usage)"
 
 # ---------------------------------------------------------------------------
 # Step toggles - set to true to run a step, false to skip it.
@@ -87,7 +93,8 @@ h_step preliminary "${DO_PRELIMINARY_SETUP}" \
     "${SCRIPTS_ROOT}/2_prepare_cluster/2.0-2.1_preliminary_setup/2.0_preliminary_setup.sh"
 h_step prereq-operators "${DO_PREREQUISITE_OPERATORS}" \
     "2.2 install prerequisite operators" \
-    "${SCRIPTS_ROOT}/2_prepare_cluster/2.2_install_prerequisite_operators/2.2_install_prerequisite_operators.sh"
+    "${SCRIPTS_ROOT}/2_prepare_cluster/2.2_install_prerequisite_operators/2.2_install_prerequisite_operators.sh" \
+    "${POV_ARGS[@]}"
 h_step softwarehub "${DO_INSTALL_SOFTWAREHUB}" \
     "3.1 install software hub" \
     "${SCRIPTS_ROOT}/3_install_softwarehub/3.1_full_step_3_installprocess-softwarehub.sh"

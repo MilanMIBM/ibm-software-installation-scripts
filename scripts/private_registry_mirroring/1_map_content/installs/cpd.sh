@@ -86,22 +86,27 @@ if has prereq-operators; then
         out="$(CPD_COMPONENTS="${COMPS}" preg_python "${_CP4D_REPO_ROOT}/src/helpers/cp4d_prereq_requirements.py" "$1" ${opts:+"${opts}"} 2>/dev/null || true)"
         [[ "${out}" == *"[needed]"* ]]
     }
+    # The channels 2.2 installs from: the *_OPERATOR_CHANNEL overrides in cpd_vars.sh
+    # (src/helpers/prereq_operator_versions.sh) win. A version-only override still
+    # mirrors the default channel: set the channel too when they differ.
     if needed gpu; then
-        preg_emit_operator redhat-operators nfd stable gpu
-        preg_emit_operator certified-operators gpu-operator-certified "" gpu
+        preg_emit_operator redhat-operators nfd "${NFD_OPERATOR_CHANNEL:-stable}" gpu
+        preg_emit_operator certified-operators gpu-operator-certified "${GPU_OPERATOR_CHANNEL:-}" gpu
     fi
     if needed rhoai; then
         # The pin 2.2.3 uses (version_catalog.json); for a release without one,
         # the old map (legacy_rhoai_channel_offline) - empty: the catalog's default.
-        if ! rhoai_channel="$(vr_catalog "cpd/rhoai_channel_by_release/${REL}" 2>/dev/null)"; then
+        if [[ -n "${RHOAI_OPERATOR_CHANNEL:-}" ]]; then
+            rhoai_channel="${RHOAI_OPERATOR_CHANNEL}"
+        elif ! rhoai_channel="$(vr_catalog "cpd/rhoai_channel_by_release/${REL}" 2>/dev/null)"; then
             rhoai_channel="$(legacy_rhoai_channel_offline "${REL}")"
         fi
         preg_emit_operator redhat-operators rhods-operator "${rhoai_channel}" rhoai
         autoload -Uz is-at-least
         if is-at-least 5.4.0 "${REL}"; then
-            preg_emit_operator redhat-operators servicemeshoperator3 stable rhoai
+            preg_emit_operator redhat-operators servicemeshoperator3 "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai
         else
-            preg_emit_operator redhat-operators servicemeshoperator stable rhoai
+            preg_emit_operator redhat-operators servicemeshoperator "${SERVICE_MESH_OPERATOR_CHANNEL:-stable}" rhoai
         fi
         # KServe (serverless mode) runs on OpenShift Serverless.
         preg_emit_operator redhat-operators serverless-operator stable rhoai

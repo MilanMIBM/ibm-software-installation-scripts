@@ -117,6 +117,12 @@ vr_rhoai_channel() {   # <release>
     vr_try "RHOAI channel for ${1}" _vr_rhoai_new "$1" -- legacy_rhoai_channel "$1"
 }
 
+# The RHOAI CSV version pinned by default for a Software Hub release
+# (version_catalog.json); nothing when the release has none.
+vr_rhoai_version() {   # <release>
+    _vr_python "${VR_DIR}/version_catalog.py" get "cpd/rhoai_version_by_release/$1" 2>/dev/null || true
+}
+
 # -----------------------------------------------------------------------------
 # F3: registry tags (image_tags.py)
 # -----------------------------------------------------------------------------

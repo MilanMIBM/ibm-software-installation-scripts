@@ -998,7 +998,7 @@ _ir_path_map() {
 _ir_run_env_toggles() {
     local name
     for name in ${(k)parameters[(R)*export*]}; do
-        [[ "${name}" == (DO_*|PREP_*|SKIP_*|CP4D_PREREQ_*|INSTALL_OPERATORS_IN_PARALLEL) ]] || continue
+        [[ "${name}" == (DO_*|PREP_*|SKIP_*|CP4D_PREREQ_*|INSTALL_OPERATORS_IN_PARALLEL|(NFD|GPU|RHOAI|SERVICE_MESH)_OPERATOR_(CHANNEL|VERSION)) ]] || continue
         [[ "${name}" == *(KEY|PASSWORD|TOKEN|SECRET)* ]] && continue
         print -r -- "export ${name}=${(qq)${(P)name}}"
     done

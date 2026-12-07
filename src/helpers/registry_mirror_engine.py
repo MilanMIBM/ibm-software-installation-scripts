@@ -359,7 +359,7 @@ def cmd_build(a):
                              f"only the named channels are mirrored")
                     # oc-mirror v2 refuses to filter out the catalog's default channel unless the
                     # package names a new one (rhods-operator: catalog default stable-3.x, Software
-                    # Hub 5.4.0 pins stable-2.25). With several channels the highest one wins.
+                    # Hub 5.4.0 pins stable-3.5, 5.3.x stable-2.25). With several channels the highest one wins.
                     top = max(d["channels"], key=lambda c: [int(t) if t.isdigit() else t
                                                             for t in re.split(r"(\d+)", c)])
                     lines.append(f"      defaultChannel: {top}")

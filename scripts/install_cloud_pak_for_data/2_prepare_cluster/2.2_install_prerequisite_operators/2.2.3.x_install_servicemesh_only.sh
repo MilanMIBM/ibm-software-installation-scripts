@@ -14,6 +14,8 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
 source "${_CP4D_REPO_ROOT}/src/helpers/version_resolver.sh"
+source "${_CP4D_REPO_ROOT}/src/helpers/prereq_operator_versions.sh"
+pov_script_args "Installs Red Hat OpenShift Service Mesh SERVICE_MESH_VERSION (2 or 3) on its own." service-mesh -- "$@"
 
 eval "${OC_LOGIN}"
 
@@ -32,8 +34,10 @@ case "${SERVICE_MESH_VERSION}" in
     exit 1
     ;;
 esac
-# The catalog's default channel (PackageManifest); "stable" when it cannot be read.
-CHANNEL="$(vr_operator_channel "${SM_OPERATOR}")"
+# SERVICE_MESH_OPERATOR_CHANNEL / _VERSION (cpd_vars.sh or --service-mesh-operator-*)
+# win; else the catalog's default channel ("stable" when it cannot be read), no pin.
+pov_resolve service-mesh "${SM_OPERATOR}" "" -- vr_operator_channel "${SM_OPERATOR}" || exit 1
+CHANNEL="${POV_CHANNEL}"
 
 echo "[INFO] Installing Red Hat OpenShift Service Mesh ${SERVICE_MESH_VERSION} (${SM_OPERATOR})..."
 
@@ -45,6 +49,9 @@ echo "[INFO] Installing Red Hat OpenShift Service Mesh ${SERVICE_MESH_VERSION} (
 # two apart. openshift-operators also holds every other cluster-wide operator,
 # so an unscoped grep for "Succeeded" would be meaningless here.
 SM_PHASE="$(cp4d_csv_phase "${NAMESPACE}" "${SM_OPERATOR}\\.")"
+
+# A version pin: done when Service Mesh runs the pinned CSV, or runs another one (left as it is).
+pov_pin_done "${NAMESPACE}" "${SM_OPERATOR}\\." "Service Mesh ${SERVICE_MESH_VERSION}" "${SM_PHASE}" && exit 0
 
 if [[ "${SM_PHASE}" == "Succeeded" ]]; then
   CHANNEL_STATE="$(cp4d_reconcile_subscription_channel "${NAMESPACE}" "${SM_OPERATOR}" "${CHANNEL}")" || {
@@ -81,11 +88,14 @@ metadata:
   namespace: ${NAMESPACE}
 spec:
   channel: "${CHANNEL}"
-  installPlanApproval: Automatic
+$(pov_subscription_lines Automatic)
   name: ${SM_OPERATOR}
   source: redhat-operators
   sourceNamespace: openshift-marketplace
 EOF
+if [[ -n "${POV_CSV}" ]]; then
+  pov_approve_installplan "${NAMESPACE}" "${POV_CSV}" "${TIMEOUT}"
+fi
 
 echo "Waiting for Service Mesh ${SERVICE_MESH_VERSION} CSV to reach Succeeded (timeout: ${TIMEOUT}s)..."
 cp4d_wait_for_csv "${NAMESPACE}" "${SM_OPERATOR}\\." "${TIMEOUT}"
