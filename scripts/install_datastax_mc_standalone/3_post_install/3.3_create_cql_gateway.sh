@@ -25,6 +25,10 @@ How it works on OpenShift (Ingress type): Mission Control runs cql-router pods
 and creates passthrough Routes for metadata.<dns-base> and for each router. A
 driver given the SCB calls the metadata service over mutual TLS, then connects
 to the OpenShift router on port 443 using each router's ID as the TLS SNI name.
+The gateway certificate names proxy.<dns-base>, not metadata.<dns-base>, and Java
+drivers check that name, so the bundle points at proxy.<dns-base> and a passthrough
+Route <name>-cql-proxy-metadata sends it to the metadata service (unless the
+certificate already covers metadata.<dns-base>).
 Only the cluster's existing *.apps wildcard DNS is needed.
 
   3.3_create_cql_gateway.sh [options]
@@ -74,6 +78,7 @@ DETAILS="${MC_CONFIG_DIR}/datastax_mc_cql_instance_details.sh"
 
 if ${REMOVE}; then
     oc delete cqlconnectivities.missioncontrol.datastax.com "${NAME}" -n "${NS}" --ignore-not-found
+    mc_cql_gateway_remove_routes "${NS}" "${NAME}"
     rm -f "${SCB}"
     if [[ -f "${DETAILS}" ]] && grep -q "cql-gateway ${NS}/${NAME}\$" "${DETAILS}"; then
         rm -f "${DETAILS}"
@@ -131,7 +136,7 @@ q() { print -r -- "${(qq)1}"; }
 # From outside the cluster: the gateway's Secure Connect Bundle + username/password.
 export DATASTAX_HCD_SCB=$(q "${SCB}")
 export DATASTAX_HCD_CQL_GATEWAY_LOCAL_DC=$(q "${GW_LOCAL_DC}")
-export DATASTAX_HCD_CQL_METADATA_URL=$(q "https://${METADATA_HOST}:443/metadata")
+export DATASTAX_HCD_CQL_METADATA_URL=$(q "https://${MC_CQL_GATEWAY_BUNDLE_HOST:-${METADATA_HOST}}:443/metadata")
 export DATASTAX_HCD_CQL_USER=$(q "${CQL_USER}")
 export DATASTAX_HCD_CQL_PASSWORD=$(q "${CQL_PASS}")
 # From inside the cluster: straight to the database service, no gateway.

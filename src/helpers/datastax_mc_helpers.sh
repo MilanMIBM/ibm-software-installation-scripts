@@ -276,15 +276,109 @@ mc_cql_gateway_wait() {
     mc_info "Routers available, metadata Route: ${metadata_host}"
 }
 
+# mc_cql_gateway_probe <bundle-dir> <host> <verify-hostname:true|false> [tries]
+# GET https://<host>:443/metadata with the gateway's client cert (mutual TLS) and
+# print the JSON. verify-hostname=true checks the certificate's names the way the
+# Java driver does (Python drivers do not), so a bundle that passes it works for both.
+mc_cql_gateway_probe() {
+    python3 - "$1" "$2" "$3" "${4:-24}" <<'PY'
+import json, ssl, sys, time, urllib.request
+d, host, verify, tries = sys.argv[1], sys.argv[2], sys.argv[3] == "true", int(sys.argv[4])
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+ctx.check_hostname = verify
+ctx.load_verify_locations(f"{d}/ca.crt")
+ctx.load_cert_chain(f"{d}/cert", f"{d}/key")
+last = None
+for i in range(tries):
+    try:
+        with urllib.request.urlopen(f"https://{host}:443/metadata", context=ctx, timeout=10) as r:
+            print(json.dumps(json.load(r)))
+            sys.exit(0)
+    except Exception as e:
+        last = e
+        if i + 1 < tries:
+            time.sleep(5)
+sys.exit(f"metadata service at https://{host}:443/metadata: {last}")
+PY
+}
+
+# mc_cql_gateway_bundle_host <namespace> <gateway-name> <metadata-host> <proxy-host> <bundle-dir>
+# Pick the host the bundle's config.json points at, so Java drivers (which check
+# the metadata certificate's names) work as well as Python ones. The gateway
+# certificate names the proxy host and the router IDs, not metadata.<base>:
+#   - the metadata host passes a host-name check (its certificate was extended) -> use it
+#   - otherwise route the proxy host to the metadata service too (a passthrough
+#     Route this script owns, or any Route that already does exactly that) -> use it
+# Sets REPLY to the chosen host.
+mc_cql_gateway_bundle_host() {
+    local ns="$1" name="$2" metadata_host="$3" proxy_host="$4" dir="$5"
+    local route_json svc port claim route t
+    if mc_cql_gateway_probe "${dir}" "${metadata_host}" true 1 >/dev/null 2>&1; then
+        mc_info "Metadata certificate covers ${metadata_host} - bundle uses it."
+        REPLY="${metadata_host}"; return 0
+    fi
+    [[ -n "${proxy_host}" ]] || mc_die "Gateway metadata gave no sni_proxy_address - cannot build a bundle Java drivers accept."
+    # Service and port behind the metadata Route (MC names them; read, don't guess).
+    route_json="$(oc get route -n "${ns}" -o json)"
+    svc="$(jq -r --arg h "${metadata_host}" '.items[] | select(.spec.host == $h) | .spec.to.name' <<<"${route_json}" | head -1)"
+    port="$(jq -r --arg h "${metadata_host}" '.items[] | select(.spec.host == $h) | .spec.port.targetPort // empty' <<<"${route_json}" | head -1)"
+    [[ -n "${svc}" ]] || mc_die "No Route for ${metadata_host} in ${ns}."
+    claim="$(jq -r --arg h "${proxy_host}" '.items[] | select(.spec.host == $h) | "\(.metadata.name) \(.spec.to.name)"' <<<"${route_json}" | head -1)"
+    if [[ -n "${claim}" ]]; then
+        [[ "${claim#* }" == "${svc}" ]] \
+            || mc_die "Host ${proxy_host} is already routed to ${claim#* } (Route ${claim%% *}), not to ${svc} - resolve that first."
+        mc_info "Route ${claim%% *} already sends ${proxy_host} to ${svc}."
+    else
+        route="${name}-cql-proxy-metadata"
+        oc apply -f - >/dev/null <<EOF
+apiVersion: route.openshift.io/v1
+kind: Route
+metadata:
+  name: ${route}
+  namespace: ${ns}
+  labels:
+    app.kubernetes.io/managed-by: datastax-mc-scripts
+    datastax-mc-scripts/cql-gateway: ${name}
+spec:
+  host: ${proxy_host}
+  port:
+    targetPort: ${port:-native}
+  tls:
+    termination: passthrough
+    insecureEdgeTerminationPolicy: Redirect
+  to:
+    kind: Service
+    name: ${svc}
+    weight: 100
+EOF
+        for (( t = 0; t < 24; t++ )); do
+            [[ "$(oc get route "${route}" -n "${ns}" -o jsonpath='{.status.ingress[0].conditions[?(@.type=="Admitted")].status}' 2>/dev/null)" == True ]] && break
+            sleep 5
+        done
+        mc_info "Route ${route}: ${proxy_host} -> ${svc} (the gateway certificate names the proxy host; Java drivers check it)."
+    fi
+    mc_cql_gateway_probe "${dir}" "${proxy_host}" true 24 >/dev/null \
+        || mc_die "Metadata service still fails a host-name check via ${proxy_host} - Java drivers would reject this bundle."
+    REPLY="${proxy_host}"
+}
+
+# mc_cql_gateway_remove_routes <namespace> <gateway-name>
+# Delete the helper Route(s) mc_cql_gateway_bundle_host created for a gateway.
+mc_cql_gateway_remove_routes() {
+    oc delete route -n "$1" -l "app.kubernetes.io/managed-by=datastax-mc-scripts,datastax-mc-scripts/cql-gateway=$2" --ignore-not-found
+}
+
 # mc_cql_gateway_scb <namespace> <gateway-name> <metadata-host> <scb-file> <work-dir>
 # Build the gateway's Secure Connect Bundle: an Astra-format zip made from its
 # cert-manager secrets - client cert/key/CA (PEM, for Python/Node/C++/Go),
-# keystore/truststore (JKS, for Java) and config.json pointing at the metadata
-# service. <work-dir> is a private (0700) scratch dir the caller removes on exit;
-# it holds the client key. Sets REPLY to the gateway's local DC.
+# keystore/truststore (JKS, for Java) and config.json pointing at a metadata host
+# whose certificate matches (mc_cql_gateway_bundle_host), so Java and Python
+# drivers both accept it. <work-dir> is a private (0700) scratch dir the caller
+# removes on exit; it holds the client key. Sets REPLY to the gateway's local DC
+# and MC_CQL_GATEWAY_BUNDLE_HOST to the host in config.json.
 mc_cql_gateway_scb() {
     local ns="$1" name="$2" metadata_host="$3" scb="$4" work="$5"
-    local client_secret="${name}-client" store_pw meta t
+    local client_secret="${name}-client" store_pw meta proxy_host local_dc t
     for (( t = 0; t < 30; t++ )); do
         oc get secret "${client_secret}" "${name}-pw" -n "${ns}" >/dev/null 2>&1 && break
         sleep 5
@@ -299,32 +393,20 @@ mc_cql_gateway_scb() {
     mc_secret_value "${ns}" "${client_secret}" truststore.jks > "${work}/bundle/trustStore.jks"
     store_pw="$(mc_secret_value "${ns}" "${name}-pw" keystore-pw)"
 
-    # Check the metadata service the way the drivers call it (mutual TLS; the
-    # drivers do not verify its host name, and its certificate is issued for the
-    # proxy host and router IDs). Its answer also gives the gateway's local DC.
-    meta="$(python3 - "${work}/bundle" "${metadata_host}" <<'PY'
-import json, ssl, sys, time, urllib.request
-d, host = sys.argv[1], sys.argv[2]
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-ctx.check_hostname = False
-ctx.load_verify_locations(f"{d}/ca.crt")
-ctx.load_cert_chain(f"{d}/cert", f"{d}/key")
-last = None
-for _ in range(24):
-    try:
-        with urllib.request.urlopen(f"https://{host}:443/metadata", context=ctx, timeout=10) as r:
-            print(json.dumps(json.load(r)))
-            sys.exit(0)
-    except Exception as e:
-        last = e
-        time.sleep(5)
-sys.exit(f"metadata service at https://{host}:443/metadata not reachable: {last}")
-PY
-)" || mc_die "${meta:-metadata service check failed}"
-    REPLY="$(jq -r '.contact_info.local_dc // "dc1"' <<<"${meta}")"
-    mc_info "Metadata service OK: proxy $(jq -r '.contact_info.sni_proxy_address' <<<"${meta}"), $(jq -r '.contact_info.contact_points | length' <<<"${meta}") router(s), local DC '${REPLY}'"
+    # Reach the metadata service first without the host-name check (it is up even
+    # when its certificate does not name this host); its answer gives the proxy
+    # host and the gateway's local DC.
+    meta="$(mc_cql_gateway_probe "${work}/bundle" "${metadata_host}" false 24)" \
+        || mc_die "${meta:-metadata service check failed}"
+    local_dc="$(jq -r '.contact_info.local_dc // "dc1"' <<<"${meta}")"
+    proxy_host="$(jq -r '.contact_info.sni_proxy_address // empty' <<<"${meta}")"
+    proxy_host="${proxy_host%:*}"
+    mc_info "Metadata service OK: proxy ${proxy_host}, $(jq -r '.contact_info.contact_points | length' <<<"${meta}") router(s), local DC '${local_dc}'"
 
-    MC_STORE_PW="${store_pw}" python3 - "${work}/bundle" "${metadata_host}" "${REPLY}" "${scb}" <<'PY'
+    mc_cql_gateway_bundle_host "${ns}" "${name}" "${metadata_host}" "${proxy_host}" "${work}/bundle"
+    export MC_CQL_GATEWAY_BUNDLE_HOST="${REPLY}"
+
+    MC_STORE_PW="${store_pw}" python3 - "${work}/bundle" "${MC_CQL_GATEWAY_BUNDLE_HOST}" "${local_dc}" "${scb}" <<'PY'
 import json, os, sys, zipfile
 d, host, local_dc, out = sys.argv[1:5]
 pw = os.environ["MC_STORE_PW"]
@@ -342,7 +424,8 @@ with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
         z.write(os.path.join(d, f), f)
 os.umask(old)
 PY
-    mc_info "Secure Connect Bundle: ${scb#${_CP4D_REPO_ROOT}/}"
+    REPLY="${local_dc}"
+    mc_info "Secure Connect Bundle: ${scb#${_CP4D_REPO_ROOT}/} (metadata host ${MC_CQL_GATEWAY_BUNDLE_HOST})"
 }
 
 # Driver snippets for connecting through a gateway with its Secure Connect Bundle.

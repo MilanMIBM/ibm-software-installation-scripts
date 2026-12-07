@@ -30,6 +30,10 @@ The gateway runs cql-router pods in the operands project and Mission Control
 creates passthrough Routes for metadata.<dns-base> and for each router. A
 driver given the SCB calls the metadata service over mutual TLS, then connects
 to the OpenShift router on port 443 using each router's ID as the TLS SNI name.
+The gateway certificate names proxy.<dns-base>, not metadata.<dns-base>, and Java
+drivers check that name, so the bundle points at proxy.<dns-base> and a passthrough
+Route <name>-cql-proxy-metadata sends it to the metadata service (unless the
+certificate already covers metadata.<dns-base>).
 Only the cluster's existing *.apps wildcard DNS is needed. The gateway carries
 the datacenter's cloud pak annotations and the datastax-mc addOnId label, like
 the DataApi from 5_0_prep_datastax_mc.sh. The routers run as Mission Control's
@@ -160,6 +164,7 @@ EOF
 
 if ${REMOVE}; then
     oc delete cqlconnectivities.missioncontrol.datastax.com "${NAME}" -n "${NS}" --ignore-not-found
+    mc_cql_gateway_remove_routes "${NS}" "${NAME}"
     rm -f "${SCB}"
     _strip_details_block
     h_mark_instance_details datastax-hcd "${NAME}" deleted     # the env loader skips it from now on
@@ -226,7 +231,7 @@ _strip_details_block
 h_write_instance_details datastax-hcd "${NAME}" "${NS}" \
     "DATASTAX_HCD_SCB=${SCB}" \
     "DATASTAX_HCD_CQL_GATEWAY_LOCAL_DC=${GW_LOCAL_DC}" \
-    "DATASTAX_HCD_CQL_METADATA_URL=https://${METADATA_HOST}:443/metadata" \
+    "DATASTAX_HCD_CQL_METADATA_URL=https://${MC_CQL_GATEWAY_BUNDLE_HOST:-${METADATA_HOST}}:443/metadata" \
     "DATASTAX_HCD_CQL_USER=${CQL_USER}" \
     "DATASTAX_HCD_CQL_PASSWORD=${CQL_PASS}"
 mc_info "CQL gateway details written to ${REPLY#${_CP4D_REPO_ROOT}/}"
