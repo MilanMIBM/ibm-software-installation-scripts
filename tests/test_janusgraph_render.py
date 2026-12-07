@@ -343,6 +343,11 @@ BINDINGS = {
     "evict_graph.groovy": {"name"},
     "close_stale.groovy": {"live"},
     "update_storage_password.groovy": set(),
+    # utilities (P2-B)
+    "open_instances.groovy": {"live"},
+    "index_action.groovy": {"graphName", "indexName", "action"},
+    "rotate_gremlin_password.groovy": set(),
+    "attach_index.groovy": {"action", "settings", "withAuth", "withTrustStore"},
 }
 
 

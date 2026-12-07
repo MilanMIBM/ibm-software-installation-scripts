@@ -39,7 +39,8 @@ export JANUSGRAPH_INDEX_BACKEND="${JANUSGRAPH_INDEX_BACKEND:-none}"
 export JANUSGRAPH_IMAGE_SOURCE="${JANUSGRAPH_IMAGE_SOURCE:-public}"
 export JANUSGRAPH_EXTERNAL_CQL_PORT="${JANUSGRAPH_EXTERNAL_CQL_PORT:-9042}"
 JG_INDEX_DIR_ROOT="/var/lib/janusgraph/index"
-JG_GROOVY_DIR="${_CP4D_REPO_ROOT}/src/helpers/janusgraph_templates/groovy"
+JG_TEMPLATES="${_CP4D_REPO_ROOT}/src/helpers/janusgraph_templates"
+JG_GROOVY_DIR="${JG_TEMPLATES}/groovy"
 JG_VERSION_CATALOG="${JG_VERSION_CATALOG:-${_CP4D_REPO_ROOT}/src/helpers/version_catalog.json}"
 JG_INSTANCE_SELECTOR="app.kubernetes.io/part-of=janusgraph,app.kubernetes.io/instance=${JANUSGRAPH_NAME}"
 
@@ -336,18 +337,40 @@ _jg_keyspaces() {
 }
 
 # jg_graph_create <name>: one graph per call, idempotent, verified.
+# True when this instance's CQL role holds permissions on keyspace <ks> (it created it, e.g. an interrupted create).
+_jg_role_owns_keyspace() {
+    local role="${JANUSGRAPH_CQL_USER:-${JANUSGRAPH_KEYSPACE_PREFIX}}" out
+    out="$(_jg_cql_super "LIST ALL PERMISSIONS OF \"${role}\";")" || return 1
+    print -r -- "${out}" | grep -qE "<keyspace ${1}>"    # grep -q after a pipe would trip pipefail (SIGPIPE)
+}
+
 jg_graph_create() {
-    local name="$1" pod names out dir=""
+    local name="$1" pod names out dir="" try attempts=4
     _jg_valid_graph_name "${name}"
     _jg_first_pod; pod="${REPLY}"
     names="$(jg_graph_names)"
     if ! print -r -- "${names}" | grep -qx "${name}"; then
-        _jg_keyspaces | grep -qx "${name}" \
-            && jg_die "Keyspace '${name}' already exists and is not a graph of ${JANUSGRAPH_NAME} - pick another name."
+        if _jg_keyspaces | grep -qx "${name}"; then
+            _jg_role_owns_keyspace "${name}" \
+                && jg_info "Keyspace '${name}' exists from an interrupted create by this instance - completing it." \
+                || jg_die "Keyspace '${name}' already exists and is not a graph of ${JANUSGRAPH_NAME} - pick another name."
+        fi
     fi
     [[ "${JANUSGRAPH_INDEX_BACKEND}" == lucene ]] && dir="${JG_INDEX_DIR_ROOT}"
     _jg_groovy create_graph
-    out="$(jg_gremlin "${pod}" "${REPLY}" "$(jq -cn --arg n "${name}" --arg d "${dir}" '{name: $n, indexDirRoot: $d}')" | jq -r '.[0] // empty')"
+    # On a multi-node DC a table can be used before every node has it ("table ... does not exist"): retry,
+    # create is idempotent and finishes what the failed attempt left.
+    for (( try = 1; try <= attempts; try++ )); do
+        if out="$(jg_gremlin "${pod}" "${REPLY}" "$(jq -cn --arg n "${name}" --arg d "${dir}" '{name: $n, indexDirRoot: $d}')" 2>&1)"; then
+            out="$(print -r -- "${out}" | jq -r '.[0] // empty' 2>/dev/null)"; break
+        fi
+        if (( try < attempts )) && print -r -- "${out}" | grep -qE 'does not exist|not .*available|schema'; then
+            jg_warn "Graph ${name}: attempt ${try}/${attempts} hit a schema race (${out[1,120]}); retrying in 15 s"
+            sleep 15
+        else
+            jg_die "${out}"
+        fi
+    done
     jg_graph_names | grep -qx "${name}" || jg_die "Graph ${name} is not listed after create (${out:-no answer})."
     _jg_keyspaces | grep -qx "${name}" || jg_die "Graph ${name} has no keyspace after create."
     jg_info "Graph ${name}: ${out:-created}"
@@ -423,4 +446,182 @@ for n in names:
         jg_info "Replication OK on ${#kss} keyspace(s): NTS {'${JG_NTS_DC}': '${JG_RF}'}"
     fi
     return 0
+}
+
+# =============================================================================
+# Step support (scripts/install_janusgraph/ steps; contract section 10)
+# =============================================================================
+export JG_DRY_RUN=false
+typeset -ga JG_ARGS=()
+
+# jg_parse_args "$@": takes --dry-run and --backend X, leaves the rest in JG_ARGS.
+jg_parse_args() {
+    JG_DRY_RUN=false; JG_ARGS=()
+    while (( $# )); do
+        case "$1" in
+            --dry-run) JG_DRY_RUN=true; shift ;;
+            --backend) export JANUSGRAPH_BACKEND="${2:?--backend needs wxd, mc or external}"; shift 2 ;;
+            *)         JG_ARGS+=("$1"); shift ;;
+        esac
+    done
+}
+
+# Defaults that every step and template needs.
+jg_defaults() {
+    export JANUSGRAPH_GRAPHS="${JANUSGRAPH_GRAPHS:-graph}"
+    export JANUSGRAPH_CQL_USER="${JANUSGRAPH_CQL_USER:-${JANUSGRAPH_KEYSPACE_PREFIX}}"
+    export JANUSGRAPH_GREMLIN_USER="${JANUSGRAPH_GREMLIN_USER:-admin}"
+    export JANUSGRAPH_ENDPOINT_MODE="${JANUSGRAPH_ENDPOINT_MODE:-local}"
+    [[ "${JANUSGRAPH_CQL_USER}" =~ '^[a-z][a-z0-9_]{0,47}$' ]] || jg_die "JANUSGRAPH_CQL_USER '${JANUSGRAPH_CQL_USER}' must match [a-z][a-z0-9_]{0,47}."
+    [[ "${JANUSGRAPH_ENDPOINT_MODE}" == (local|public|both) ]] || jg_die "JANUSGRAPH_ENDPOINT_MODE must be local, public or both (got '${JANUSGRAPH_ENDPOINT_MODE}')."
+    local g
+    for g in ${(s:,:)JANUSGRAPH_GRAPHS}; do _jg_valid_graph_name "${g// /}"; done
+}
+
+# No HCD datacenter yet: say what to do next (short, UI or script) and exit 3 (= skipped).
+jg_require_target() {
+    local ns="" count
+    case "${JANUSGRAPH_BACKEND:-}" in
+        wxd) ns="${JANUSGRAPH_HCD_NAMESPACE:-${PROJECT_CPD_INST_OPERANDS:-}}" ;;
+        mc)
+            if [[ -n "${JANUSGRAPH_HCD_NAMESPACE:-}" ]]; then ns="${JANUSGRAPH_HCD_NAMESPACE}"
+            else
+                ns="$(oc get namespaces -l mission-control.datastax.com/is-project=true -o json 2>/dev/null \
+                    | jq -r --arg p "${JANUSGRAPH_MC_PROJECT:-}" '.items[]? | select(.metadata.name == $p
+                        or (.metadata.annotations["mission-control.datastax.com/project-name"] // "") == $p) | .metadata.name' | head -1)"
+            fi ;;
+        *) return 0 ;;
+    esac
+    count=0
+    [[ -n "${ns}" ]] && count="$(oc get cassandradatacenters.cassandra.datastax.com -n "${ns}" -o name 2>/dev/null | grep -c . || true)"
+    (( count > 0 )) && return 0
+    local next="scripts/install_janusgraph/0_x_full_quick_install_script/full_janusgraph_installprocess.sh --target-cluster <name>"
+    if [[ "${JANUSGRAPH_BACKEND}" == mc ]]; then
+        print -r -- "[janusgraph] skipped: no HCD datacenter found in project ${JANUSGRAPH_MC_PROJECT:-?}." >&2
+        print -r -- "  Create one in the Mission Control UI (project ${JANUSGRAPH_MC_PROJECT:-?} -> Create cluster) or run:" >&2
+        print -r -- "    scripts/install_datastax_mc_standalone/3_post_install/3.4_create_hcd_cluster.sh --project ${JANUSGRAPH_MC_PROJECT:-<project>}" >&2
+    else
+        print -r -- "[janusgraph] skipped: no HCD datacenter found in ${ns:-the HCD namespace}." >&2
+        print -r -- "  Create one in the Mission Control UI or run:" >&2
+        print -r -- "    scripts/install_cloud_pak_for_data/4.5_service_instance_setups/4.5_provision_datastax_hcd.sh" >&2
+    fi
+    print -r -- "  Then: ${next}" >&2
+    exit 3
+}
+
+# Resolve everything a step needs about the HCD target and image.
+jg_load_target() {
+    jg_defaults
+    jg_require_target
+    jg_resolve_backend
+    jg_check_compat
+    jg_discover_local_dc
+    jg_rf
+    jg_image_ref
+}
+
+jg_ensure_namespace() {
+    oc get namespace "${JANUSGRAPH_NAMESPACE}" >/dev/null 2>&1 && return 0
+    if ${JG_DRY_RUN}; then jg_info "(dry run) would create namespace ${JANUSGRAPH_NAMESPACE}"; return 0; fi
+    oc apply -f - >/dev/null <<YAML
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ${JANUSGRAPH_NAMESPACE}
+  labels:
+    app.kubernetes.io/managed-by: janusgraph-scripts
+    app.kubernetes.io/part-of: janusgraph
+YAML
+    jg_info "Namespace ${JANUSGRAPH_NAMESPACE} created"
+}
+
+# jg_secret <name> <key> -> value (empty when missing).
+jg_secret() { mc_secret_value "${JANUSGRAPH_NAMESPACE}" "$1" "$2" 2>/dev/null || true; }
+
+# jg_ensure_secret <name> <key>...: create Secret <name> in the JanusGraph namespace only when
+# it is missing. A key's value is $JG_SV_<key> when set, else a random 24-character one.
+# Values travel through env into jq and oc's stdin, never argv. Returns 0 either way.
+jg_ensure_secret() {
+    local name="$1" k json; shift
+    if oc get secret "${name}" -n "${JANUSGRAPH_NAMESPACE}" >/dev/null 2>&1; then
+        jg_info "Secret ${name} exists - kept"; return 0
+    fi
+    if ${JG_DRY_RUN}; then jg_info "(dry run) would create Secret ${name} (keys: $*)"; return 0; fi
+    for k in "$@"; do
+        [[ -n "${(P)${:-JG_SV_${k}}:-}" ]] || export "JG_SV_${k}=$(h_random_password 24)"
+    done
+    json="$(jq -n --arg n "${name}" --arg ns "${JANUSGRAPH_NAMESPACE}" --arg inst "${JANUSGRAPH_NAME}" --args \
+        '{apiVersion: "v1", kind: "Secret",
+          metadata: {name: $n, namespace: $ns, labels: {"app.kubernetes.io/managed-by": "janusgraph-scripts",
+            "app.kubernetes.io/instance": $inst, "app.kubernetes.io/part-of": "janusgraph"}},
+          type: "Opaque",
+          data: ([$ARGS.positional[] as $k | {($k): (env["JG_SV_" + $k] | @base64)}] | add)}' "$@")"
+    print -r -- "${json}" | oc apply -f - >/dev/null
+    for k in "$@"; do unset "JG_SV_${k}"; done
+    jg_info "Secret ${name} created"
+}
+
+# Passwords for rendering (placeholders in a dry run, so rendered files hold no secret).
+jg_export_passwords() {
+    if ${JG_DRY_RUN} && ! oc get secret "${JANUSGRAPH_NAME}-cql" -n "${JANUSGRAPH_NAMESPACE}" >/dev/null 2>&1; then
+        export JG_CQL_PASSWORD="<generated-at-install>" JG_GREMLIN_PASSWORD="<generated-at-install>" JG_HMAC_SECRET="<generated-at-install>"
+        return 0
+    fi
+    export JG_CQL_PASSWORD="$(jg_secret "${JANUSGRAPH_NAME}-cql" password)"
+    export JG_GREMLIN_PASSWORD="$(jg_secret "${JANUSGRAPH_NAME}-gremlin" password)"
+    export JG_HMAC_SECRET="$(jg_secret "${JANUSGRAPH_NAME}-gremlin" hmacSecret)"
+    [[ -n "${JG_CQL_PASSWORD}" ]] || jg_die "Secret ${JANUSGRAPH_NAME}-cql not found - run 1.1_prepare_hcd_role.sh."
+    [[ -n "${JG_GREMLIN_PASSWORD}" && -n "${JG_HMAC_SECRET}" ]] || jg_die "Secret ${JANUSGRAPH_NAME}-gremlin not found - run 2.0_prepare_namespace.sh."
+}
+
+# Directory for rendered files (0700), REPLY = path.
+jg_rendered_dir() {
+    REPLY="${JG_CONFIG_DIR}/rendered/${JANUSGRAPH_NAME}"
+    ( umask 077; mkdir -p "${REPLY}" ); chmod 700 "${JG_CONFIG_DIR}/rendered" "${REPLY}" 2>/dev/null || true
+}
+
+# Replicas the Deployment will really have (Lucene forces 1).
+jg_effective_replicas() {
+    [[ "${JANUSGRAPH_INDEX_BACKEND}" == lucene ]] && { REPLY=1; return 0; }
+    REPLY="${JANUSGRAPH_REPLICAS:-1}"
+}
+
+# jg_wait_deployment <timeout-s>: rollout done when updated = ready = available = desired; progress every 10 s.
+jg_wait_deployment() {
+    local timeout="${1:-600}" start=${SECONDS} out gen obs want upd rdy avl pct
+    while true; do
+        out="$(oc get deployment "${JANUSGRAPH_NAME}" -n "${JANUSGRAPH_NAMESPACE}" \
+            -o jsonpath='{.metadata.generation} {.status.observedGeneration} {.spec.replicas} {.status.updatedReplicas} {.status.readyReplicas} {.status.availableReplicas}' 2>/dev/null || true)"
+        read -r gen obs want upd rdy avl <<<"${out}"
+        want="${want:-1}"; upd="${upd:-0}"; rdy="${rdy:-0}"; avl="${avl:-0}"
+        pct=$(( want > 0 ? rdy * 100 / want : 100 ))
+        if [[ "${gen:-x}" == "${obs:-y}" ]] && (( upd == want && rdy == want && avl == want )); then
+            jg_info "Deployment ${JANUSGRAPH_NAME}: ${rdy}/${want} ready (100%)"; return 0
+        fi
+        jg_info "Deployment ${JANUSGRAPH_NAME}: ${rdy}/${want} ready (${pct}%), updated ${upd}, $(( SECONDS - start ))s"
+        (( SECONDS - start >= timeout )) && jg_die "Deployment ${JANUSGRAPH_NAME} not ready after ${timeout}s: oc get pods -n ${JANUSGRAPH_NAMESPACE}; oc logs -n ${JANUSGRAPH_NAMESPACE} deploy/${JANUSGRAPH_NAME}"
+        sleep 10
+    done
+}
+
+# Gateway route: gateway CqlConnectivity name (resource name) -> REPLY.
+jg_gateway_name() { REPLY="${JANUSGRAPH_CQL_GATEWAY_NAME:-${JG_HCD_DC}-cql}"; }
+
+# jg_write_instance_details KEY=VALUE...: wxd -> the CP4D instance-details store (+ vault), else the janusgraph config dir.
+jg_write_instance_details() {
+    local f kv
+    if [[ "${JANUSGRAPH_BACKEND}" == wxd && -n "${CONFIG_DIR:-}" ]]; then
+        h_write_instance_details janusgraph "${JANUSGRAPH_NAME}" "${JANUSGRAPH_NAMESPACE}" "$@"
+        return
+    fi
+    f="${JG_CONFIG_DIR}/managed-service-instances/janusgraph/${JANUSGRAPH_NAME}-instance_details.sh"
+    ( umask 077; mkdir -p "${f:h}" )
+    chmod 700 "${f:h}"
+    (
+        umask 077
+        print -r -- "# janusgraph instance ${JANUSGRAPH_NAME} in ${JANUSGRAPH_NAMESPACE}, written by ${ZSH_ARGZERO:t} on $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+        for kv in "$@"; do [[ "${kv}" == *=* ]] && print -r -- "export ${kv%%=*}=${(qq)${kv#*=}}"; done
+    ) > "${f}.tmp.$$"
+    chmod 600 "${f}.tmp.$$"; mv -f "${f}.tmp.$$" "${f}"
+    REPLY="${f}"
 }

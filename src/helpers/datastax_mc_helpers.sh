@@ -553,7 +553,7 @@ ${DS_REAPER_BLOCK}
               storage: ${DS_STORAGE_GI}Gi
       datacenters:
       - metadata:
-          name: ${DS_DATACENTER_NAME}
+          name: ${DS_DC_RESOURCE_NAME:-${DS_DATACENTER_NAME}}
         datacenterName: ${DS_DATACENTER_NAME}
         size: ${DS_SIZE}
         stopped: false
