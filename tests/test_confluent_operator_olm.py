@@ -135,10 +135,10 @@ def test_autoselect_picks_the_newest_compatible_set():
     assert r["chosen"]["FLINK_CMF_CHART_VERSION"] == "2.5.1"
     assert r["chosen"]["FLINK_OLM_CHANNEL"] == "stable-v1.16"
     assert r["chosen"]["FLINK_OLM_STARTING_CSV"] == "cp-fko.v1.16.1-cp2"
-    assert r["pinned"]["FLINK_CMF_CHART_VERSION"] == "2.5.0"
+    assert r["pinned"]["FLINK_CMF_CHART_VERSION"] == "2.5.1"
     assert any("3.5" in n for n in r["notes"])
     no_index = olm.autoselect(load("pm_cfk.json"), load("pm_fko.json"), None, catalog)
-    assert no_index["chosen"]["FLINK_CMF_CHART_VERSION"] == "2.5.0"
+    assert no_index["chosen"]["FLINK_CMF_CHART_VERSION"] == "2.5.1"
 
 
 def test_sub_env_merge_keeps_other_entries():
@@ -199,7 +199,7 @@ def test_live_json_keeps_only_object_values(tmp_path):
      '"approve": false'),
     (["installplan-others", "--plan", "installplan_extra.json", "--package", CFK], "other-operator.v2.0.0"),
     (["autoselect", "--cfk-pm", "pm_cfk.json", "--fko-pm", "pm_fko.json", "--helm-index", "helm_index.yaml",
-      "--format", "lines"], "FLINK_CMF_CHART_VERSION\t2.5.0\t2.5.1"),
+      "--format", "lines"], "FLINK_CMF_CHART_VERSION\t2.5.1\t2.5.1"),
 ])
 def test_cli(args, needle):
     r = subprocess.run([sys.executable, "-I", str(REPO / "src/helpers/confluent_operator_olm.py"), *args],

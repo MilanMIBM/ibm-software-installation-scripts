@@ -5,7 +5,8 @@ PackageManifest channel lookup, image_tags.py).
 Kept as the fallback: every resolver tries its new source first and uses this
 only when that fails or returns nothing, so an install that worked before still
 works when, say, the catalog file is missing or a CASE is not downloaded. Do not
-edit these values to change a default; edit version_catalog.json instead.
+edit these values to change a default; edit version_catalog.json (Confluent/Flink:
+confluent_versions_master.yaml) instead.
 The zsh side of the legacy logic is legacy_version_resolution.sh.
 """
 
@@ -25,17 +26,28 @@ LEGACY_PINS = {
     "helm/mission_control_min": "3.14.0",
     "helm/mission_control_max_exclusive": "3.19.0",
     "concert/optimize_version": "8.21.2",
-    "confluent/version": "8.2.0",
-    "confluent/c3_version": "2.5.0",
+    "confluent/version": "8.4.1",
+    "confluent/c3_version": "2.7.1",
     "confluent/connect_image": "docker.io/cnfldemos/cp-server-connect-datagen:0.6.4-7.6.0",
     "confluent/ldap_image": "docker.io/bitnamilegacy/openldap:2.6.10",
-    "confluent/keycloak_image": "quay.io/keycloak/keycloak:26.0",
-    "confluent/c3_gateway_image": "registry.access.redhat.com/ubi9/nginx-124:latest",
-    "flink/cmf_chart_version": "2.4.2",
-    "flink/operator_chart_version": "1.150.3",
-    "flink/cert_manager_version": "v1.18.2",
-    "flink/application_image": "confluentinc/cp-flink:2.0.2-cp3",
-    "flink/sql_image": "confluentinc/cp-flink-sql:1.19-cp11",
+    "confluent/keycloak_image": "quay.io/keycloak/keycloak:26.8",
+    "confluent/c3_gateway_image": "registry.access.redhat.com/ubi9/nginx-126:latest",
+    "flink/cmf_chart_version": "2.5.1",
+    "flink/operator_chart_version": "1.161.2",
+    "flink/cert_manager_version": "v1.20.5",
+    "flink/application_image": "confluentinc/cp-flink:2.2.0-cp4",
+    "flink/sql_image": "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1",
+    "flink/application_version": "v2_2",
+    "flink/sql_version": "v1_19",
+    # Operator mode (CFK / cp-fko / CMF); the safety net for confluent_versions_master.yaml
+    "confluent/operator/cfk_channel": "3.4",
+    "confluent/operator/cfk_csv": "confluent-for-kubernetes.v3.4.1",
+    "confluent/operator/cfk_version": "3.4.1",
+    "confluent/operator/cfk_init_tag": "3.4.1",
+    "confluent/operator/fko_channel": "stable-v1.16",
+    "confluent/operator/fko_csv": "cp-fko.v1.16.1-cp2",
+    "confluent/operator/cmf_chart": "2.5.1",
+    "confluent/operator/flink_sql_image": "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1",
     # OLM channels the install scripts wrote literally
     "channel.nfd": "stable",
     "channel.servicemeshoperator": "stable",

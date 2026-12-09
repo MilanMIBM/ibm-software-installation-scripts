@@ -92,9 +92,9 @@ def test_guard_in_scripts_mode_makes_no_call_and_prints_nothing(run):
 
 def test_install_ns_manual_path_call_order(run):
     pm = (FIX / "pm_cfk.json").read_text()
-    plan = (FIX / "installplan_ours.json").read_text()
+    plan = (FIX / "installplan_ours.json").read_text().replace("confluent-for-kubernetes.v3.4.0", "confluent-for-kubernetes.v3.4.1")
     responses = [
-        {"tool": "oc", "match": r"^get packagemanifests\.packages\.operators\.coreos\.com ", "stdout": pm},
+        {"tool": "oc", "match": r"^get packagemanifests\.packages\.operators\.coreos\.com ", "stdout": pm.replace("confluent-for-kubernetes.v3.4.0", "confluent-for-kubernetes.v3.4.1")},
         {"tool": "oc", "match": r"^get catalogsources\.operators\.coreos\.com certified-operators ", "stdout": "READY"},
         {"tool": "oc", "match": r"^get subscriptions\.operators\.coreos\.com -n confluent -l ", "max": 1,
          "stdout": "confluent-for-kubernetes confluent-for-kubernetes \n"},
@@ -102,7 +102,7 @@ def test_install_ns_manual_path_call_order(run):
          "stdout": "confluent-for-kubernetes confluent-for-kubernetes install-abcde\n"},
         {"tool": "oc", "match": r"^get installplans\.operators\.coreos\.com install-abcde ", "stdout": plan},
         {"tool": "oc", "match": r"^get clusterserviceversions\.operators\.coreos\.com -n confluent --no-headers",
-         "stdout": "confluent-for-kubernetes.v3.4.0   Confluent for Kubernetes   3.4.0   Succeeded\n"},
+         "stdout": "confluent-for-kubernetes.v3.4.1   Confluent for Kubernetes   3.4.1   Succeeded\n"},
         {"tool": "oc", "match": r"^get deployment confluent-operator ", "stdout": "1/1"},
     ]
     r = run(f"set -euo pipefail; {_src('confluent_operator_helpers.sh')}; "
@@ -118,7 +118,7 @@ def test_install_ns_manual_path_call_order(run):
                       f"oc apply -f {olm_dir}/subscription-confluent-confluent-for-kubernetes.yaml",
                       "oc patch installplans.operators.coreos.com install-abcde"]
     sub = (olm_dir / "subscription-confluent-confluent-for-kubernetes.yaml").read_text()
-    assert "installPlanApproval: Manual" in sub and "startingCSV: confluent-for-kubernetes.v3.4.0" in sub
+    assert "installPlanApproval: Manual" in sub and "startingCSV: confluent-for-kubernetes.v3.4.1" in sub
     assert 'confluent.ibm-scripts/installed-by: "local.confluent"' in sub
     og = (olm_dir / "operatorgroup-confluent.yaml").read_text()
     assert "targetNamespaces:\n  - confluent" in og

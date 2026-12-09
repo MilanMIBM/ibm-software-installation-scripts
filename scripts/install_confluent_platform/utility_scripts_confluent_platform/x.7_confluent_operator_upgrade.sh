@@ -381,7 +381,7 @@ for _n in "${NEW_CSVS[@]}"; do
     _f=("${(@s:|:)_n}")
     [[ "${_f[2]}" == "${CFO_PKG_CFK}" ]] || continue
     _ver="${_f[3]#*.v}"
-    _cur="${CONFLUENT_OPERATOR_INIT_IMAGE:-${CONFLUENT_REGISTRY:-confluentinc}/confluent-init-container:$(cfo_catalog confluent/operator/cfk_init_tag 3.4.0)}"
+    _cur="${CONFLUENT_OPERATOR_INIT_IMAGE:-${CONFLUENT_REGISTRY:-confluentinc}/confluent-init-container:$(vr_catalog confluent/operator/cfk_init_tag)}"
     # Repository without tag or digest (a registry port, host:5000/..., is not a tag).
     _base="${_cur%@*}"
     [[ "${_base##*/}" == *:* ]] && _base="${_base%:*}"

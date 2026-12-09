@@ -58,7 +58,7 @@ tap)
         # Operator mode: every CFK CR names the init container. The vars expanded it with
         # the original CONFLUENT_REGISTRY, so it needs its own override. Written only when
         # mapped (component cfk-operator), so nothing changes for a scripts-mode install.
-        img CONFLUENT_OPERATOR_INIT_IMAGE "${CONFLUENT_OPERATOR_INIT_IMAGE:-${REG}/confluent-init-container:$(vr_catalog confluent/operator/cfk_init_tag 2>/dev/null || print -r -- 3.4.0)}"
+        img CONFLUENT_OPERATOR_INIT_IMAGE "${CONFLUENT_OPERATOR_INIT_IMAGE:-${REG}/confluent-init-container:$(vr_catalog confluent/operator/cfk_init_tag)}"
         # The Flink charts take a repository prefix for their own images.
         for src in $(cut -f1 "${MIRROR_INSTALL_WORKDIR}/targets.tsv" 2>/dev/null | grep -E '/cp-flink-kubernetes-operator[:@]' || true); do
             if ref="$(preg_lookup_pull "${src}")"; then emit "export FLINK_IMAGE_REGISTRY=$(preg_q "${${ref%:*}:h}")"; fi

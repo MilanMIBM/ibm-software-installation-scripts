@@ -28,6 +28,12 @@ HERE="${0:A:h}"
 #      key for it. A working key is never rotated, and other service IDs are not touched.
 #   2. Project (cp4d_general/5_create_cpd_project.sh), created and owned by
 #      CPD_USERNAME, with the service ID as editor and PROJECT_ADMINS as admins.
+#      Every enabled Software Hub user with the Administrator role
+#      (zen_administrator_role, held directly or through a user group) is added
+#      as an admin too (cp4d_general/5_add_softwarehub_admins_to_project.sh, also
+#      runnable on its own), on every run, so admins added later are picked up by
+#      re-running. Members already in the project keep their role. Users of a
+#      dynamic (attribute-based) group appear only after their first login.
 #   3. StreamSets environment in it (5.0_create_streamsets_environment.sh), by
 #      CPD_USERNAME: every stage library, ENGINE_CPUS per engine. Default name
 #      'streamsets'.
@@ -47,9 +53,11 @@ HERE="${0:A:h}"
 # Usage:
 #   ./5.x_full_streamsets_setup.sh [--project <name>] [--environment <name>] [--service-id <user>]
 #                           [--admin <user>]... [--engine-version <id>] [--cpus <n>] [--replicas <n>]
+#                           [--provider docker|podman|helm]
 #                           [--stagelibs-storage-class <rwx class>] [--stagelibs-size <n>Gi]
-#                           [--no-stagelibs-cache]
+#                           [--no-stagelibs-cache] [--no-auto-admins]
 #   --service-id ''        run the engines as CPD_USERNAME instead of a service ID
+#   --no-auto-admins       don't add Software Hub Administrators to the project
 #   --no-stagelibs-cache   skip step 4 (engine nodes pull the libs image themselves;
 #                          only works on clusters with ImageVolume support)
 #
@@ -66,10 +74,17 @@ ENVIRONMENT_NAME="${STREAMSETS_ENVIRONMENT_NAME:-streamsets}"
 # Empty: the newest released Data Collector version.
 ENGINE_VERSION="${STREAMSETS_ENGINE_VERSION:-}"
 ENGINE_CPUS="${STREAMSETS_ENGINE_CPUS:-4}"
+# Container provider of a new environment: docker | podman | helm ("Kubernetes (Helm)":
+# the engines are installed with IBM's Helm chart). Empty: the platform default (docker).
+# On the cluster both run the same engine image; an existing environment keeps its own.
+ENGINE_PROVIDER="${STREAMSETS_ENGINE_PROVIDER:-}"
 # Empty: keep the current number of engines (1 for a new deployment).
 ENGINE_REPLICAS="${STREAMSETS_ENGINE_REPLICAS:-}"
 # The engines' identity. Empty: CPD_USERNAME.
 SERVICE_ID="${STREAMSETS_SERVICE_ID-svc-streamsets}"
+# 1 = add every Software Hub administrator (directly or via a group) as project admin,
+# via cp4d_general/5_add_softwarehub_admins_to_project.sh.
+AUTO_ADD_ADMINS="${STREAMSETS_AUTO_ADD_ADMINS:-1}"
 # Step 4: 1 = cache the stage libraries in a shared PVC, 0 = skip.
 STAGELIBS_CACHE="${STREAMSETS_STAGELIBS_CACHE:-1}"
 # Empty: 5.1's defaults (STG_CLASS_FILE, else the first CephFS / NFS / file class; 20Gi).
@@ -85,10 +100,12 @@ while [[ $# -gt 0 ]]; do
     --admin)          PROJECT_ADMINS+=("$2"); shift 2 ;;
     --engine-version) ENGINE_VERSION="$2"; shift 2 ;;
     --cpus)           ENGINE_CPUS="$2"; shift 2 ;;
+    --provider)       ENGINE_PROVIDER="$2"; shift 2 ;;
     --replicas)       ENGINE_REPLICAS="$2"; shift 2 ;;
     --stagelibs-storage-class) STAGELIBS_STORAGE_CLASS="$2"; shift 2 ;;
     --stagelibs-size)          STAGELIBS_SIZE="$2"; shift 2 ;;
     --no-stagelibs-cache)      STAGELIBS_CACHE=0; shift ;;
+    --no-auto-admins)          AUTO_ADD_ADMINS=0; shift ;;
     *) echo "[ERROR] unknown argument: $1" >&2; exit 1 ;;
   esac
 done
@@ -139,6 +156,13 @@ PROJECT_ID="$(run_and_capture PROJECT_ID "${HERE}/../cp4d_general/5_create_cpd_p
   "${PROJECT_NAME}" --description "${PROJECT_DESCRIPTION}" "${_members[@]}")"
 [[ -n "${PROJECT_ID}" ]] || { echo "[ERROR] The project script printed no PROJECT_ID." >&2; exit 1; }
 unset _members _a
+if [[ "${AUTO_ADD_ADMINS}" == 1 ]]; then
+  # Standalone script; the owner and the service ID are members already.
+  _excl=(--exclude "${CPD_USERNAME}")
+  [[ -n "${SERVICE_ID}" ]] && _excl+=(--exclude "${SERVICE_ID}")
+  "${HERE}/../cp4d_general/5_add_softwarehub_admins_to_project.sh" "${PROJECT_NAME}" "${_excl[@]}"
+  unset _excl
+fi
 
 # =============================================================================
 # 3. StreamSets environment
@@ -146,6 +170,7 @@ unset _members _a
 step "3/5 StreamSets environment '${ENVIRONMENT_NAME}'"
 _env_args=(--project "${PROJECT_ID}" --cpus "${ENGINE_CPUS}")
 [[ -n "${ENGINE_VERSION}" ]] && _env_args+=(--engine-version "${ENGINE_VERSION}")
+[[ -n "${ENGINE_PROVIDER}" ]] && _env_args+=(--provider "${ENGINE_PROVIDER}")
 _env_out="$("${HERE}/5.0_create_streamsets_environment.sh" "${ENVIRONMENT_NAME}" "${_env_args[@]}" | tee /dev/stderr)"
 ENVIRONMENT_ID="$(value_of ENVIRONMENT_ID "${_env_out}")"
 [[ -n "${ENVIRONMENT_ID}" ]] || { echo "[ERROR] The environment script printed no ENVIRONMENT_ID." >&2; exit 1; }

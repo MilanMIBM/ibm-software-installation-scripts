@@ -11,7 +11,7 @@ spec:
   replicas: 1
   image:
     application: docker.io/cnfldemos/cp-server-connect-datagen:0.6.7-8.0.0
-    init: docker.io/confluentinc/confluent-init-container:3.4.0
+    init: docker.io/confluentinc/confluent-init-container:3.4.1
   podTemplate:
     podSecurityContext: {}
     resources:

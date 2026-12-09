@@ -99,7 +99,7 @@ class ConfigGenerationTests(unittest.TestCase):
             for relative in [generator, *[
                 "src/helpers/" + name for name in [
                     "common_helpers.sh", "version_resolver.sh", "legacy_version_resolution.sh",
-                    "version_catalog.py", "version_catalog.json", "legacy_version_resolution.py",
+                    "version_catalog.py", "version_catalog.json", "confluent_versions_master.yaml", "legacy_version_resolution.py",
                     # a fresh config is written in operator mode, whose KRaft presets live here
                     "confluent_operator_config.py",
                 ]

@@ -372,8 +372,8 @@ default_flink_images = [
     {"key": "FLINK_IMAGE_REGISTRY", "value": ""},  # empty = chart default
     {"key": "FLINK_APPLICATION_IMAGE", "value": catalog_value("flink/application_image")},
     {"key": "FLINK_SQL_IMAGE", "value": catalog_value("flink/sql_image")},
-    {"key": "FLINK_APPLICATION_VERSION", "value": "v2_0"},
-    {"key": "FLINK_SQL_VERSION", "value": "v1_19"},
+    {"key": "FLINK_APPLICATION_VERSION", "value": catalog_value("flink/application_version")},
+    {"key": "FLINK_SQL_VERSION", "value": catalog_value("flink/sql_version")},
 ]
 
 default_flink_cert_manager = [
@@ -491,7 +491,7 @@ confluent_operator_var_order = [
     "CONFLUENT_CONNECT_PLUGINS_LOADER_IMAGE",
 ]
 
-_cfk_init_tag = catalog_value("confluent/operator/cfk_init_tag", default="3.4.0")
+_cfk_init_tag = catalog_value("confluent/operator/cfk_init_tag")
 
 # Operator settings (§2.2) minus the select-controlled ones. ${...} references stay
 # literal: they expand when confluent_vars.sh is sourced.
@@ -501,11 +501,11 @@ default_confluent_operator = [
     {"key": "CONFLUENT_OPERATOR_SUBSCRIPTION_NAME", "value": "confluent-for-kubernetes"},
     {
         "key": "CONFLUENT_OPERATOR_CHANNEL",
-        "value": catalog_value("confluent/operator/cfk_channel", default="3.4"),
+        "value": catalog_value("confluent/operator/cfk_channel"),
     },
     {
         "key": "CONFLUENT_OPERATOR_STARTING_CSV",
-        "value": catalog_value("confluent/operator/cfk_csv", default="confluent-for-kubernetes.v3.4.0"),
+        "value": catalog_value("confluent/operator/cfk_csv"),
     },
     {"key": "CONFLUENT_OPERATOR_CATALOG_SOURCE", "value": "certified-operators"},
     {"key": "CONFLUENT_OPERATOR_CATALOG_SOURCE_NAMESPACE", "value": "openshift-marketplace"},
@@ -542,7 +542,7 @@ confluent_operator_size_presets = _operator_config.KRAFT_PRESETS
 
 # Flink operator settings (§2.5), written only when the Flink operator source is not helm.
 # FLINK_OLM_CHANNEL / FLINK_OLM_STARTING_CSV follow the CMF chart (CMF/FKO lock).
-_fko_default = _operator_config.fko_for_cmf(catalog_value("confluent/operator/cmf_chart", default="2.5.0"))
+_fko_default = _operator_config.fko_for_cmf(catalog_value("confluent/operator/cmf_chart"))
 
 default_flink_operator_olm = [
     {"key": "FLINK_OLM_PACKAGE", "value": "cp-fko"},
@@ -561,10 +561,8 @@ default_flink_operator_olm = [
 operator_mode_overrides = {"CONFLUENT_SASL_MECHANISM": "PLAIN"}
 
 flink_operator_mode_overrides = {
-    "FLINK_CMF_CHART_VERSION": catalog_value("confluent/operator/cmf_chart", default="2.5.0"),
-    "FLINK_SQL_IMAGE": catalog_value(
-        "confluent/operator/flink_sql_image", default="confluentinc/cp-flink-sql:1.19-cmf2.5-cp1"
-    ),
+    "FLINK_CMF_CHART_VERSION": catalog_value("confluent/operator/cmf_chart"),
+    "FLINK_SQL_IMAGE": catalog_value("confluent/operator/flink_sql_image"),
 }
 
 

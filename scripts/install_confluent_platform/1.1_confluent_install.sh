@@ -51,7 +51,7 @@ oc project "${NS}" >/dev/null
 # Set by 0_confluent_prepare_template_config.sh; default for configs written
 # before that script existed.
 : "${CONFLUENT_MIN_INSYNC_REPLICAS:=1}"
-# Defaults for configs written before the 8.2.0 / next-gen-C3 topology landed.
+# Defaults for configs written before the 8.4.1 / next-gen-C3 topology landed.
 : "${CONFLUENT_BROKER_IMAGE:=${CONFLUENT_REGISTRY}/cp-server:${CONFLUENT_VERSION}}"
 : "${CONFLUENT_C3_VERSION:=$(vr_catalog confluent/c3_version)}"
 : "${CONFLUENT_CONTROL_CENTER_IMAGE:=${CONFLUENT_REGISTRY}/cp-enterprise-control-center-next-gen:${CONFLUENT_C3_VERSION}}"
@@ -1368,7 +1368,7 @@ spec:
             - name: CONNECT_VALUE_CONVERTER_SCHEMA_REGISTRY_URL
               value: '${SR_URL}'
             # Upstream pins the interceptor jar by filename, but the datagen
-            # Connect image trails the platform (0.6.4-7.6.0 alongside CP 8.2.0),
+            # Connect image trails the platform (0.6.4-7.6.0 alongside CP 8.4.1),
             # so its jar is not named for CONFLUENT_VERSION. Glob instead.
             - name: CLASSPATH
               value: '/usr/share/java/monitoring-interceptors/*'

@@ -35,7 +35,7 @@
     "value": true
   },
   "confluent_images": {
-    "CONFLUENT_VERSION": "8.2.0",
+    "CONFLUENT_VERSION": "8.4.1",
     "CONFLUENT_REGISTRY": "docker.io/confluentinc",
     "CONFLUENT_CONNECT_IMAGE": "docker.io/cnfldemos/cp-server-connect-datagen:0.6.4-7.6.0",
     "CONFLUENT_REGISTRY_USER": "",

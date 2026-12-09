@@ -44,9 +44,8 @@ if has images; then
     comp flink-sql     && preg_emit_image "${FLINK_SQL_IMAGE:-$(vr_catalog flink/sql_image)}" flink-sql
 fi
 
-# Operator mode (docs/confluent-operator-mode.md). A catalog value with a literal
-# fallback, so a broken catalog never empties a channel or a tag.
-_cat() { vr_catalog "$1" 2>/dev/null || print -r -- "$2"; }
+# Operator mode (docs/confluent-operator-mode.md). Channels and tags come from
+# src/helpers/confluent_versions_master.yaml (vr_catalog falls back to the legacy pins).
 # cp-fko channel FLINK_CMF_CHART_VERSION needs (the CMF/FKO lock the Flink scripts enforce).
 _fko_channel() {
     local out
@@ -55,7 +54,7 @@ _fko_channel() {
         print -r -- "${out%% *}"
         return 0
     fi
-    out="$(_cat confluent/operator/fko_channel stable-v1.16)"
+    out="$(vr_catalog confluent/operator/fko_channel)"
     preg_warn "flink-operator-olm: FLINK_CMF_CHART_VERSION='${FLINK_CMF_CHART_VERSION:-}' has no cp-fko pairing in the version catalog - mirroring channel ${out} (set FLINK_OLM_CHANNEL to choose)" >&2
     print -r -- "${out}"
 }
@@ -66,7 +65,7 @@ _fko_channel() {
 # K8S-EXTENSION(K8): a Kubernetes (no OLM) variant would emit the CFK / cp-fko Helm charts here instead.
 if has operators; then
     comp cfk-operator && preg_emit_operator "${CONFLUENT_OPERATOR_CATALOG_SOURCE:-certified-operators}" \
-        confluent-for-kubernetes "${CONFLUENT_OPERATOR_CHANNEL:-$(_cat confluent/operator/cfk_channel 3.4)}" cfk-operator
+        confluent-for-kubernetes "${CONFLUENT_OPERATOR_CHANNEL:-$(vr_catalog confluent/operator/cfk_channel)}" cfk-operator
     comp flink-operator-olm && preg_emit_operator "${FLINK_OLM_CATALOG_SOURCE:-certified-operators}" \
         cp-fko "${FLINK_OLM_CHANNEL:-$(_fko_channel)}" flink-operator-olm
 fi
@@ -76,7 +75,7 @@ fi
 # oc-mirror carries it through relatedImages is unverified). The digest cannot be
 # derived offline - see MIRROR_CONFLUENT_OPERATOR_DIGEST in the mirror config.
 if has images && comp cfk-operator; then
-    preg_emit_image "${CONFLUENT_OPERATOR_INIT_IMAGE:-${REG}/confluent-init-container:$(_cat confluent/operator/cfk_init_tag 3.4.0)}" cfk-operator
+    preg_emit_image "${CONFLUENT_OPERATOR_INIT_IMAGE:-${REG}/confluent-init-container:$(vr_catalog confluent/operator/cfk_init_tag)}" cfk-operator
     if [[ -n "${MIRROR_CONFLUENT_OPERATOR_DIGEST:-}" ]]; then
         dg="${MIRROR_CONFLUENT_OPERATOR_DIGEST}"
         [[ "${dg}" == sha256:* ]] || dg="sha256:${dg}"

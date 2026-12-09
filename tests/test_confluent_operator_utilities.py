@@ -307,7 +307,7 @@ def test_x7_warns_before_approving_a_plan_that_carries_the_other_operator(run):
 
 def test_x7_approve_dry_run_patches_the_init_image_of_component_crs_only(run):
     plan = {"metadata": {"name": "install-up", "namespace": NS},
-            "spec": {"approved": False, "clusterServiceVersionNames": ["confluent-for-kubernetes.v3.4.1"]},
+            "spec": {"approved": False, "clusterServiceVersionNames": ["confluent-for-kubernetes.v3.4.2"]},
             "status": {"phase": "RequiresApproval"}}
     r = run(f"zsh {U}/x.7_confluent_operator_upgrade.sh --approve --dry-run",
             responses=_x7_responses([_sub("confluent-for-kubernetes", "confluent-for-kubernetes")], plan))
@@ -316,8 +316,8 @@ def test_x7_approve_dry_run_patches_the_init_image_of_component_crs_only(run):
     kinds = {line.split()[3] for line in inits}
     assert "kafkas.platform.confluent.io" in kinds and "connects.platform.confluent.io" in kinds, inits
     assert not any("kafkatopics" in k for k in kinds), inits
-    assert all("confluentinc/confluent-init-container:3.4.1" in line for line in inits), inits
-    assert "[DRY-RUN] persist CONFLUENT_OPERATOR_INIT_IMAGE=${CONFLUENT_REGISTRY}/confluent-init-container:3.4.1" in r.stdout
+    assert all("confluentinc/confluent-init-container:3.4.2" in line for line in inits), inits
+    assert "[DRY-RUN] persist CONFLUENT_OPERATOR_INIT_IMAGE=${CONFLUENT_REGISTRY}/confluent-init-container:3.4.2" in r.stdout
     assert r.writes == []
 
 

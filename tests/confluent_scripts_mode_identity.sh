@@ -810,7 +810,7 @@ cat > "${FIXTURES}/minimal_confluent_vars.sh" <<'EOF'
 export OCP_URL="https://api.identity-harness.invalid:6443"
 export OC_LOGIN="true"
 export PROJECT_CONFLUENT_SERVER="confluent"
-export CONFLUENT_VERSION="8.2.0"
+export CONFLUENT_VERSION="8.4.1"
 export CONFLUENT_C3_VERSION="2.5.0"
 EOF
 cat > "${FIXTURES}/cpd_vars.sh" <<'EOF'

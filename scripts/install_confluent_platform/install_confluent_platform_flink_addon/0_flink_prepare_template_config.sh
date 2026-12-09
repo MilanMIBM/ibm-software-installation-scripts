@@ -28,7 +28,7 @@ source "${SCRIPT_DIR}/../../../src/helpers/version_resolver.sh"
 # Operator mode (plan .claude/plans/confluent-operator-install-mode/): the Flink
 # operator source follows the platform's CONFLUENT_DEPLOY_MODE (missing = operator)
 # unless --operator-source names one. A source other than helm (cp-fko through
-# OLM) adds the Flink operator settings once and, for a first run, pins CMF 2.5.0
+# OLM) adds the Flink operator settings once and, for a first run, pins CMF 2.5.1
 # with its cp-fko channel. The helm source writes exactly what it always did.
 #
 # Why the variables land in confluent_vars.sh rather than a file of their own:
@@ -231,7 +231,6 @@ unset _pm _fs _cm
 if [[ "${FLINK_SOURCE}" != helm ]] && $_PLATFORM_MODE_MISSING && [[ -z "${OPERATOR_SOURCE_FLAG}" ]]; then
     echo "[WARN] ${VARS_FILE##*/} has no CONFLUENT_DEPLOY_MODE - treating the platform as operator mode, so Flink uses cp-fko through OLM. Pass --operator-source helm (or set CONFLUENT_DEPLOY_MODE=\"scripts\") to keep the Helm operator." >&2
 fi
-_cat_or() { vr_catalog "$1" 2>/dev/null || print -r -- "$2"; }
 
 # The storage class is written as a reference to STG_CLASS_BLOCK unless the
 # caller names one, so it keeps tracking the cluster's block storage the way
@@ -297,7 +296,7 @@ if [[ "${DRY_RUN}" == "true" ]] && [[ "${FLINK_SOURCE}" != helm || -n "${OPERATO
         echo "[INFO] --dry-run: would add the Flink operator settings (FLINK_OLM_*, FLINK_CFK_NAMESPACE, ...) to ${VARS_FILE##*/}."
     fi
     if [[ "${FLINK_SOURCE}" != helm ]] && ! _file_has FLINK_CMF_CHART_VERSION; then
-        echo "[INFO] --dry-run: the static Flink settings would pin CMF $(_cat_or confluent/operator/cmf_chart 2.5.0) (operator mode)."
+        echo "[INFO] --dry-run: the static Flink settings would pin CMF $(vr_catalog confluent/operator/cmf_chart) (operator mode)."
     fi
 fi
 if [[ "${DRY_RUN}" == "true" ]]; then
@@ -348,7 +347,7 @@ rm -f "${BLOCK_FILE}"
 _STATIC_EXISTED=true
 if ! grep -q '^export FLINK_CMF_CHART_VERSION=' "${VARS_FILE}"; then
     _STATIC_EXISTED=false
-    # @@<path>@@ marks a value from src/helpers/version_catalog.json, filled in below.
+    # @@<path>@@ marks a catalog value (src/helpers/confluent_versions_master.yaml), filled in below.
     _static="$(cat <<'STATIC'
 
 # ------------------------------------------------------------------------------
@@ -389,10 +388,10 @@ export FLINK_APPLICATION_IMAGE="@@flink/application_image@@"
 # Runtime image for SQL statements. MUST be a cp-flink-sql image - CMF rejects
 # a compute pool that names anything else. Shared pools need cp7 or newer.
 export FLINK_SQL_IMAGE="@@flink/sql_image@@"
-# Flink API version the images implement. cp-flink 2.x = v2_0, cp-flink-sql
+# Flink API version the images implement. cp-flink 2.2 = v2_2, cp-flink-sql
 # 1.19 = v1_19. These are not interchangeable: the operator validates them.
-export FLINK_APPLICATION_VERSION="v2_0"
-export FLINK_SQL_VERSION="v1_19"
+export FLINK_APPLICATION_VERSION="@@flink/application_version@@"
+export FLINK_SQL_VERSION="@@flink/sql_version@@"
 
 # ---- cert-manager -------------------------------------------------------------
 # The Flink operator's admission webhook needs cert-manager. 1.0_flink_prep.sh
@@ -462,15 +461,15 @@ export FLINK_LICENSE_SECRET="flink-license"
 export FLINK_ROLLOUT_TIMEOUT="600s"
 STATIC
 )"
-    # Operator source (not helm): CMF 2.5.0 and its SQL image (contract §2.5).
+    # Operator source (not helm): CMF 2.5.1 and its SQL image (contract §2.5).
     if [[ "${FLINK_SOURCE}" != helm ]]; then
         _key=flink/cmf_chart_version
-        _static="${_static//@@${_key}@@/$(_cat_or confluent/operator/cmf_chart 2.5.0)}"
+        _static="${_static//@@${_key}@@/$(vr_catalog confluent/operator/cmf_chart)}"
         _key=flink/sql_image
-        _static="${_static//@@${_key}@@/$(_cat_or confluent/operator/flink_sql_image confluentinc/cp-flink-sql:1.19-cmf2.5-cp1)}"
+        _static="${_static//@@${_key}@@/$(vr_catalog confluent/operator/flink_sql_image)}"
     fi
     for _key in flink/cmf_chart_version flink/operator_chart_version flink/application_image \
-                flink/sql_image flink/cert_manager_version; do
+                flink/sql_image flink/cert_manager_version flink/application_version flink/sql_version; do
         _static="${_static//@@${_key}@@/$(vr_catalog "${_key}")}"
     done
     print -r -- "${_static}" >> "${VARS_FILE}"
@@ -563,7 +562,7 @@ for _k in FLINK_OPERATOR_SOURCE FLINK_CMF_RESOURCE_MODE; do
 done
 
 if [[ "${FLINK_SOURCE}" != helm ]] && $_STATIC_EXISTED && [[ "$(_file_value FLINK_CMF_CHART_VERSION)" == 2.4.* ]]; then
-    echo "[WARN] CMF 2.4.x pairs with cp-fko stable-v1.15; a cluster whose cp-fko is 1.16 refuses it (plan C10) - consider FLINK_CMF_CHART_VERSION=2.5.0" >&2
+    echo "[WARN] CMF 2.4.x pairs with cp-fko stable-v1.15; a cluster whose cp-fko is 1.16 refuses it (plan C10) - consider FLINK_CMF_CHART_VERSION=2.5.1" >&2
 fi
 
 # ------------------------------------------------------------------------------

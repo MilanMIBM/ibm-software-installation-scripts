@@ -533,8 +533,8 @@ esac
 
 # CMF 2.5+ merges these defaults into every FlinkApplication and rejects a podTemplate that carries
 # apiVersion/kind: "Invalid FlinkApplication payload: 'spec.podTemplate' contains unexpected field(s):
-# {apiVersion=v1, kind=Pod}" (seen live with CMF 2.5.0). CMF 2.4 (the scripts-mode pin)
-# keeps the shape above, so this changes nothing there.
+# {apiVersion=v1, kind=Pod}" (seen live with CMF 2.5.0). Both modes now default to CMF 2.5.x;
+# a config still pinned to CMF 2.4 keeps the shape above.
 if [[ "${FLINK_CMF_CHART_VERSION:-}" == (2.<5->*|<3->.*) ]]; then
     python3 - "${_defaults_file}" <<'PY'
 import json, sys

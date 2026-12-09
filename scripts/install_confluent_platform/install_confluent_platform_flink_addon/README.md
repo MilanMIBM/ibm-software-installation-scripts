@@ -158,15 +158,16 @@ missing. Clusters installed before this change need a redeploy:
 ## Configuration
 
 All variables live in `configs/confluent_platform_config/confluent_vars.sh` alongside the Kafka ones,
-so a single `ENV_TARGET=confluent` covers both. Notable settings:
+so a single `ENV_TARGET=confluent` covers both. Version and image defaults come from
+`src/helpers/confluent_versions_master.yaml`. Notable settings:
 
 | Variable                  | Default                             | Notes                                                                                                                                                                                                                         |
 | ------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `PROJECT_CONFLUENT_FLINK` | `${PROJECT_CONFLUENT_SERVER}-flink` | Set to the Confluent project to co-locate them.                                                                                                                                                                               |
 | `FLINK_STATE_BACKEND`     | `pvc`                               | `pvc` (RWX volume), `s3`, or `none`. Without durable state a job cannot recover from failure.                                                                                                                                 |
 | `FLINK_CREATE_ROUTES`     | `true`                              | **The CMF REST API ships with no authentication.** A route exposes full control of Flink to anyone who can reach it - protect it with `x.2_flink_add_auth_openshift.sh`, or set `false` and the scripts port-forward instead. |
-| `FLINK_SQL_IMAGE`         | `cp-flink-sql:1.19-cp11`            | Compute pools **must** use a `cp-flink-sql` image - CMF rejects anything else.                                                                                                                                                |
-| `FLINK_APPLICATION_IMAGE` | `cp-flink:2.0.2-cp3`                | For JAR applications.                                                                                                                                                                                                         |
+| `FLINK_SQL_IMAGE`         | `cp-flink-sql:1.19-cmf2.5-cp1`     | Compute pools **must** use a `cp-flink-sql` image - CMF rejects anything else.                                                                                                                                                |
+| `FLINK_APPLICATION_IMAGE` | `cp-flink:2.2.0-cp4`                | For JAR applications.                                                                                                                                                                                                         |
 | `FLINK_LICENSE_KEY`       | inherits `CONFLUENT_LICENSE_KEY`    | CMF is commercial; empty means a 30-day trial.                                                                                                                                                                                |
 
 Chart versions are pinned exactly (`FLINK_CMF_CHART_VERSION`,
@@ -216,12 +217,12 @@ What changes:
 - **CMF stays a Helm release** (there is no OLM package for it). 1.1 writes the marker
   ConfigMap `confluent-ibm-scripts-deploy-mode` before `helm upgrade`, so the scripts-mode
   guard can tell an operator-mode CMF from a scripts-mode one.
-- **CMF 2.5.0 pairs with cp-fko `stable-v1.16`** (CMF 2.4.x with `stable-v1.15`). The pair is
+- **CMF 2.5.x pairs with cp-fko `stable-v1.16`** (CMF 2.4.x with `stable-v1.15`). The pair is
   locked: `FLINK_OLM_CHANNEL` must be the line `FLINK_CMF_CHART_VERSION` needs, and 1.1 checks
   the installed cp-fko channel before it installs CMF. CMF does not check the operator version
   itself under namespaced RBAC, so this lock is the only guard. On a cluster that already runs
   cp-fko 1.16 a CMF 2.4.x config is refused (plan C10) - use
-  `FLINK_CMF_CHART_VERSION=2.5.0`.
+  `FLINK_CMF_CHART_VERSION=2.5.1`.
 - **One Flink operator per namespace.** A Helm Flink operator (scripts mode) in the namespace,
   the community `flink-kubernetes-operator` package, or a cp-fko of another version on the
   cluster stops the operator step with `[BLOCKED]` (exit 2). A scripts-mode Flink install is

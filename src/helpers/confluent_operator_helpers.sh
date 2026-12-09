@@ -268,13 +268,6 @@ cfo_resource() {
 # =============================================================================
 # Config, mode, entry
 # =============================================================================
-# cfo_catalog <path> <fallback> - a version_catalog.json value, else <fallback>.
-cfo_catalog() {
-    local v
-    v="$(vr_catalog "$1" 2>/dev/null)" || v=""
-    [[ -n "${v}" ]] && print -r -- "${v}" || print -r -- "$2"
-}
-
 # cfo_owner_id - the ownership label value: <cluster>.<platform namespace>.
 cfo_owner_id() {
     local id="${MCM_CLUSTER:-local}.${PROJECT_CONFLUENT_SERVER:-}"
@@ -594,11 +587,11 @@ _cfo_pkg_settings() {
     if [[ "${pkg}" == "${CFO_PKG_CFK}" ]]; then
         _CFO_P_NAME="${CONFLUENT_OPERATOR_PACKAGE:-${CFO_PKG_CFK}}"
         _CFO_P_SUB="${CONFLUENT_OPERATOR_SUBSCRIPTION_NAME:-confluent-for-kubernetes}"
-        _CFO_P_CHANNEL="${CONFLUENT_OPERATOR_CHANNEL:-$(cfo_catalog confluent/operator/cfk_channel 3.4)}"
+        _CFO_P_CHANNEL="${CONFLUENT_OPERATOR_CHANNEL:-$(vr_catalog confluent/operator/cfk_channel)}"
         if [[ -n "${CONFLUENT_OPERATOR_STARTING_CSV+x}" ]]; then
             _CFO_P_CSV="${CONFLUENT_OPERATOR_STARTING_CSV}"
         else
-            _CFO_P_CSV="$(cfo_catalog confluent/operator/cfk_csv confluent-for-kubernetes.v3.4.0)"
+            _CFO_P_CSV="$(vr_catalog confluent/operator/cfk_csv)"
         fi
         _CFO_P_CATALOG="${CONFLUENT_OPERATOR_CATALOG_SOURCE:-certified-operators}"
         _CFO_P_CATALOG_NS="${CONFLUENT_OPERATOR_CATALOG_SOURCE_NAMESPACE:-openshift-marketplace}"
@@ -613,7 +606,7 @@ _cfo_pkg_settings() {
         fi
         derived_channel="${fko%% *}"
         derived_csv="${fko#* }"
-        [[ -n "${fko}" ]] || { derived_channel="$(cfo_catalog confluent/operator/fko_channel stable-v1.16)"; derived_csv="$(cfo_catalog confluent/operator/fko_csv cp-fko.v1.16.1-cp1)"; }
+        [[ -n "${fko}" ]] || { derived_channel="$(vr_catalog confluent/operator/fko_channel)"; derived_csv="$(vr_catalog confluent/operator/fko_csv)"; }
         _CFO_P_NAME="${FLINK_OLM_PACKAGE:-${CFO_PKG_FKO}}"
         _CFO_P_SUB="${FLINK_OLM_SUBSCRIPTION_NAME:-cp-fko}"
         _CFO_P_CHANNEL="${FLINK_OLM_CHANNEL:-${derived_channel}}"

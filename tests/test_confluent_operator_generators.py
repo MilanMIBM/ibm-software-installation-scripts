@@ -31,7 +31,7 @@ FLINK_GEN = "scripts/install_confluent_platform/install_confluent_platform_flink
 J2 = "src/helpers/config_file_jinja2_templates/confluent_variable_template.sh.j2"
 VARS = "configs/confluent_platform_config/confluent_vars.sh"
 CLUSTER_ID = "AbCdEfGhIjKlMnOpQrStUv"
-EXTRAS = ["pyproject.toml", "src/helpers/version_catalog.json", "src/helpers/config_file_jinja2_templates", GEN, FLINK_GEN]
+EXTRAS = ["pyproject.toml", "src/helpers/version_catalog.json", "src/helpers/confluent_versions_master.yaml", "src/helpers/config_file_jinja2_templates", GEN, FLINK_GEN]
 
 SNIPPET = textwrap.dedent("""\
     # ---- Deploy mode ---------------------------------------------------------------
@@ -45,8 +45,20 @@ OP_END = "# <<< confluent operator (managed by 0_confluent_prepare_template_conf
 EXPORT = re.compile(r'^export ([A-Z0-9_]+)="(.*)"$')
 
 
+# Deliberate changes since BASE_REF (version bumps): applied to the baseline so only unplanned drift fails.
+BASE_DRIFT = [
+    ("named versiion like 8.2.0", "named versiion like 8.4.1"),
+    ("Verified on\n# 8.2.0:", "Verified on\n# 8.4.1:"),
+    ("cp-flink 2.x = v2_0, cp-flink-sql", "cp-flink 2.2 = v2_2, cp-flink-sql"),
+    ('export FLINK_APPLICATION_VERSION="v2_0"', 'export FLINK_APPLICATION_VERSION="v2_2"'),
+]
+
+
 def git_show(path):
-    return subprocess.run(["git", "show", f"{BASE_REF}:{path}"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    text = subprocess.run(["git", "show", f"{BASE_REF}:{path}"], cwd=REPO, capture_output=True, text=True, check=True).stdout
+    for old, new in BASE_DRIFT:
+        text = text.replace(old, new)
+    return text
 
 
 def sandbox(base=False):
@@ -106,7 +118,7 @@ def test_new_file_defaults_to_operator_with_settings_block_and_plain(sb):
     assert "# Confluent operator mode - added by 0_confluent_prepare_template_config.sh on" in text
     assert values["CONFLUENT_OPERATOR_CHANNEL"] == "3.4"
     assert values["CONFLUENT_OPERATOR_INSTALL_PLAN_APPROVAL"] == "Manual"
-    assert values["CONFLUENT_OPERATOR_INIT_IMAGE"] == "${CONFLUENT_REGISTRY}/confluent-init-container:3.4.0"
+    assert values["CONFLUENT_OPERATOR_INIT_IMAGE"] == "${CONFLUENT_REGISTRY}/confluent-init-container:3.4.1"
     assert "CONFLUENT_OPERATOR_ENABLE_CMF_DAY2_OPS" not in values
     block = section(text, OP_BEGIN, OP_END)
     assert 'export CONFLUENT_KRAFT_REPLICAS="3"' in block and 'export CONFLUENT_C3_STORAGE_SIZE="10Gi"' in block
@@ -234,9 +246,9 @@ def test_flink_olm_append_and_cmf_25_pin(sb):
     assert result.returncode == 0, result.stdout + result.stderr
     text = vars_text(sb)
     values = dict(exports(text))
-    assert values["FLINK_CMF_CHART_VERSION"] == "2.5.0"
+    assert values["FLINK_CMF_CHART_VERSION"] == "2.5.1"
     assert values["FLINK_SQL_IMAGE"] == "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1"
-    assert (values["FLINK_OLM_CHANNEL"], values["FLINK_OLM_STARTING_CSV"]) == ("stable-v1.16", "cp-fko.v1.16.1-cp1")
+    assert (values["FLINK_OLM_CHANNEL"], values["FLINK_OLM_STARTING_CSV"]) == ("stable-v1.16", "cp-fko.v1.16.1-cp2")
     assert values["FLINK_CFK_NAMESPACE"] == "${PROJECT_CONFLUENT_FLINK}"
     assert "FLINK_OPERATOR_SOURCE" not in values  # follows the platform mode
     assert "# Confluent Flink operator mode - added by" in text
@@ -251,7 +263,9 @@ def test_flink_olm_append_and_cmf_25_pin(sb):
 
 def test_flink_existing_cmf_24_warns(sb):
     assert run(sb, GEN, "--size", "small", "--cluster-id", CLUSTER_ID, "--deploy-mode", "scripts").returncode == 0
-    assert run(sb, FLINK_GEN, "--size", "small").returncode == 0  # helm: CMF 2.4.x pinned
+    assert run(sb, FLINK_GEN, "--size", "small").returncode == 0  # helm
+    path = sb.repo / VARS  # an existing config still on CMF 2.4.x
+    path.write_text(re.sub(r'export FLINK_CMF_CHART_VERSION="[^"]*"', 'export FLINK_CMF_CHART_VERSION="2.4.5"', path.read_text()))
     result = run(sb, FLINK_GEN, "--size", "small", "--operator-source", "olm")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "CMF 2.4.x pairs with cp-fko stable-v1.15" in result.stderr
@@ -331,7 +345,7 @@ def test_options_module_imports():
     assert not set(keys) & set(o.confluent_operator_select_keys)
     assert set(o.confluent_operator_var_order) <= c.ALLOWED_VARS
     assert o.operator_mode_overrides == {"CONFLUENT_SASL_MECHANISM": "PLAIN"}
-    assert o.flink_operator_mode_overrides["FLINK_CMF_CHART_VERSION"] == "2.5.0"
+    assert o.flink_operator_mode_overrides["FLINK_CMF_CHART_VERSION"] == "2.5.1"
     assert o.without_scram("PLAIN,SCRAM-SHA-512") == "PLAIN" and o.without_scram("SCRAM-SHA-256") == "PLAIN"
 
 
@@ -359,7 +373,7 @@ NOTEBOOK_DRIVER = textwrap.dedent("""\
 @pytest.mark.parametrize("mode", ["operator", "scripts"])
 def test_notebook_renders_the_mode(mode):
     with make_sandbox(extra=["confluent_platform_vars_generation.py", "src/helpers/config_file_jinja2_templates",
-                             "src/helpers/sortable-kv-dependencies", "src/helpers/version_catalog.json",
+                             "src/helpers/sortable-kv-dependencies", "src/helpers/version_catalog.json", "src/helpers/confluent_versions_master.yaml",
                              "pyproject.toml"]) as box:
         (box.repo / "nb_driver.py").write_text(NOTEBOOK_DRIVER)
         widgets = {"run_button": True, "save_to_config_dir_button": False, "cluster_url_input": "https://api.x.example.com:6443"}
@@ -375,7 +389,7 @@ def test_notebook_renders_the_mode(mode):
             assert OP_BEGIN in text and 'export CONFLUENT_KRAFT_REPLICAS="3"' in text
             assert 'export CONFLUENT_SASL_MECHANISM="PLAIN"' in text
             assert 'export CONFLUENT_INTERNAL_KAFKA_SASL_MECHANISMS="PLAIN"' in text
-            assert 'export FLINK_CMF_CHART_VERSION="2.5.0"' in text and 'export FLINK_OLM_CHANNEL="stable-v1.16"' in text
+            assert 'export FLINK_CMF_CHART_VERSION="2.5.1"' in text and 'export FLINK_OLM_CHANNEL="stable-v1.16"' in text
             assert "export FLINK_OPERATOR_SOURCE" not in text
             assert "drops SCRAM from the listener lists" in result["warnings"]
         else:

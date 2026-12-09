@@ -11,7 +11,7 @@ spec:
   replicas: 1
   image:
     application: docker.io/confluentinc/cp-enterprise-control-center-next-gen:2.7.0
-    init: docker.io/confluentinc/confluent-init-container:3.4.0
+    init: docker.io/confluentinc/confluent-init-container:3.4.1
   dataVolumeCapacity: 10Gi
   storageClass:
     name: ocs-storagecluster-ceph-rbd

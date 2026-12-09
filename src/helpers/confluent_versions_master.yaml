@@ -1,0 +1,55 @@
+# Confluent Platform + Flink default versions: the one place to change them.
+#
+# Every Confluent/Flink script, the vars-generation notebook
+# (confluent_platform_vars_generation.py), the CFK renderer and the air-gap
+# mirroring track read these values through version_catalog.py / vr_catalog,
+# which lays this file over version_catalog.json. They are DEFAULTS: they go
+# into newly generated confluent_vars.sh files; an existing config keeps the
+# values it already has (edit that file, or regenerate it, to move a cluster).
+#
+# Format: plain "key: value" lines under the four section headers below; a
+# value is kept verbatim (quotes optional). Keep every key - one that is
+# missing falls back to legacy_version_resolution.py with a warning.
+#
+# Compatibility (Confluent docs, 2026-12): CFK 3.4.x runs CP 7.6.x - 8.4.x and
+# Control Center 2.4.x - 2.7.x; CP 8.4.x needs Control Center 2.7.x; CMF 2.5.x
+# runs CP 7.7.x - 8.4.x with cp-fko 1.16.x (CMF 2.4.x: CP <= 8.3.x, cp-fko 1.15.x).
+# The ranges the scripts check against live in version_catalog.json
+# (confluent/operator/compat); update them there when a new CFK/CMF line appears.
+#
+# Last checked 2026-12-09 against the Confluent Helm index
+# (packages.confluent.io/helm), Docker Hub and the certified-operators bundles.
+
+# ---- Both deploy modes ----------------------------------------------------------
+platform:
+  confluent_version: 8.4.1          # tag of every confluentinc/cp-* image (CONFLUENT_VERSION)
+  control_center_version: 2.7.1     # C3 next-gen + cp-enterprise-prometheus/-alertmanager (CONFLUENT_C3_VERSION)
+  # datagen demo Connect image; upstream cp-all-in-one still pins 0.6.4-7.6.0 for CP 8.x
+  connect_image: docker.io/cnfldemos/cp-server-connect-datagen:0.6.4-7.6.0
+  ldap_image: docker.io/bitnamilegacy/openldap:2.6.10      # bundled LDAP user store (frozen legacy repo)
+  keycloak_image: quay.io/keycloak/keycloak:26.8           # bundled Keycloak (MDS user store OAUTH)
+  c3_gateway_image: registry.access.redhat.com/ubi9/nginx-126:latest   # C3 front proxy
+
+# ---- Operator mode (CONFLUENT_DEPLOY_MODE=operator, OLM) -------------------------
+operator_mode:
+  # CFK: channel = major.minor (3.4), CSV = confluent-for-kubernetes.v<version>,
+  # confluent-init-container tag = <version>
+  cfk_version: 3.4.1
+  # cp-fko (Flink operator): channel = stable-v<major.minor>, CSV = cp-fko.v<version>.
+  # Must match cmf_chart_version (CMF 2.5 - 1.16.x, CMF 2.4 - 1.15.x).
+  fko_version: 1.16.1-cp2
+  cmf_chart_version: 2.5.1
+  flink_sql_image: confluentinc/cp-flink-sql:1.19-cmf2.5-cp1
+
+# ---- Scripts mode (CONFLUENT_DEPLOY_MODE=scripts, Flink through Helm) ------------
+scripts_mode:
+  cmf_chart_version: 2.5.1               # confluent-manager-for-apache-flink chart
+  flink_operator_chart_version: 1.161.2  # flink-kubernetes-operator chart (1.161.x = cp-fko 1.16.1, pairs with CMF 2.5)
+  cert_manager_version: v1.20.5          # installed only when the cluster has no cert-manager (v1.20: OpenShift 4.19 - 4.21)
+  flink_sql_image: confluentinc/cp-flink-sql:1.19-cmf2.5-cp1
+
+# ---- Flink runtime (both modes) ---------------------------------------------------
+flink:
+  application_image: confluentinc/cp-flink:2.2.0-cp4   # JAR applications
+  application_version: v2_2   # flinkVersion of application_image; CFK 3.4's FlinkApplication CRD accepts up to v2_2
+  sql_version: v1_19          # flinkVersion of the flink_sql_image values above

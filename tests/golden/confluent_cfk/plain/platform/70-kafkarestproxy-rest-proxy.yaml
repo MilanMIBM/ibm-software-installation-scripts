@@ -11,7 +11,7 @@ spec:
   replicas: 1
   image:
     application: docker.io/confluentinc/cp-kafka-rest:8.4.0
-    init: docker.io/confluentinc/confluent-init-container:3.4.0
+    init: docker.io/confluentinc/confluent-init-container:3.4.1
   podTemplate:
     podSecurityContext: {}
     resources:

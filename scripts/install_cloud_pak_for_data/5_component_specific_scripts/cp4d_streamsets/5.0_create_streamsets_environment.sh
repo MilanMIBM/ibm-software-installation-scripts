@@ -34,16 +34,20 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 #   --project <name|id>       project to create the environment in (required)
 #   --engine-version <id>     e.g. 7.9.0 or JDK17_7.8.0 (default: newest released version)
 #   --cpus <n>                CPUs per engine (default: 4)
+#   --provider docker|podman|helm   container provider of a new environment (default:
+#                             the platform default, docker); helm is the UI's
+#                             "Kubernetes (Helm)". An existing environment keeps its own.
 #   --description <text>      environment description
 #   --cpd-url / --username / --api-key   as in 5.2_create_streamsets_engine.sh
 #
-# Env vars (flags win): SSET_PROJECT, SSET_ENGINE_VERSION, SSET_ENV_CPUS
+# Env vars (flags win): SSET_PROJECT, SSET_ENGINE_VERSION, SSET_ENV_CPUS, SSET_ENV_PROVIDER
 # =============================================================================
 
 ENV_NAME=""
 PROJECT="${SSET_PROJECT:-}"
 ENGINE_VERSION="${SSET_ENGINE_VERSION:-}"
 CPUS="${SSET_ENV_CPUS:-4}"
+PROVIDER="${SSET_ENV_PROVIDER:-}"
 DESCRIPTION="Created by $(basename $0): every stage library for its engine version."
 API_URL=""
 API_USER=""
@@ -54,6 +58,7 @@ while [[ $# -gt 0 ]]; do
     --project)        PROJECT="$2"; shift 2 ;;
     --engine-version) ENGINE_VERSION="$2"; shift 2 ;;
     --cpus)           CPUS="$2"; shift 2 ;;
+    --provider)       PROVIDER="$2"; shift 2 ;;
     --description)    DESCRIPTION="$2"; shift 2 ;;
     --cpd-url)        API_URL="$2"; shift 2 ;;
     --username)       API_USER="$2"; shift 2 ;;
@@ -65,6 +70,13 @@ done
 
 if [[ -z "${ENV_NAME}" || -z "${PROJECT}" ]]; then
   echo "Usage: $(basename $0) <environment_name> --project <name|id> [--engine-version <id>] [--cpus <n>]" >&2
+  exit 1
+fi
+
+PROVIDER="${PROVIDER:l}"
+[[ "${PROVIDER}" == (kubernetes|k8s) ]] && PROVIDER=helm
+if [[ -n "${PROVIDER}" && "${PROVIDER}" != (docker|podman|helm) ]]; then
+  echo "[ERROR] Unknown provider '${PROVIDER}' (expected docker, podman or helm)." >&2
   exit 1
 fi
 
@@ -123,13 +135,17 @@ for e in json.loads(sys.argv[1]).get("streamsets_environments", []):
     m = e.get("metadata", {})
     if m.get("name") == sys.argv[2]:
         s = e.get("entity", {}).get("streamsets_environment", {})
-        print(m.get("asset_id", ""), s.get("engine_version", ""), s.get("cpus_to_allocate", ""), len(s.get("stage_libs", [])))
+        print(m.get("asset_id", ""), s.get("engine_version", ""), s.get("cpus_to_allocate", ""), len(s.get("stage_libs", [])),
+              s.get("container_provider", "") or "-")
         break
 ' "${API_BODY}" "${ENV_NAME}")"
 
 if [[ -n "${EXISTING}" ]]; then
-  read -r ENVIRONMENT_ID _ver _cpus _libs <<< "${EXISTING}"
-  echo "[INFO] Environment '${ENV_NAME}' already exists (${_ver}, ${_cpus} CPUs, ${_libs} stage libraries), reusing it as is."
+  read -r ENVIRONMENT_ID _ver _cpus _libs _prov <<< "${EXISTING}"
+  echo "[INFO] Environment '${ENV_NAME}' already exists (${_ver}, ${_cpus} CPUs, ${_libs} stage libraries, provider ${_prov}), reusing it as is."
+  if [[ -n "${PROVIDER}" && "${_prov}" != "-" && "${_prov}" != "${PROVIDER}" ]]; then
+    echo "[WARN] '${ENV_NAME}' uses provider ${_prov}, not ${PROVIDER}; left as is (change it in the UI, or use another name)." >&2
+  fi
   if [[ "${_libs}" == 0 ]]; then
     echo "[WARN] '${ENV_NAME}' has no stage libraries selected, so its engines only get the built-in ones." >&2
     echo "       Add libraries in the UI, or delete the environment and re-run to recreate it with all of them." >&2
@@ -178,10 +194,12 @@ env = json.loads(sys.argv[1])
 libs = [l["stage_lib_id"] for l in json.loads(sys.argv[2]).get("stage_libs", [])]
 env.update(engine_type="data_collector", engine_version=sys.argv[3],
            stage_libs=libs, cpus_to_allocate=float(sys.argv[4]))
+if sys.argv[7]:
+    env["container_provider"] = sys.argv[7]
 print(json.dumps({"name": sys.argv[5], "description": sys.argv[6], "streamsets_environment": env}))
-' "${DEFAULTS_JSON}" "${VERSION_JSON}" "${ENGINE_VERSION}" "${CPUS}" "${ENV_NAME}" "${DESCRIPTION}")"
+' "${DEFAULTS_JSON}" "${VERSION_JSON}" "${ENGINE_VERSION}" "${CPUS}" "${ENV_NAME}" "${DESCRIPTION}" "${PROVIDER}")"
 
-echo "[INFO] Creating environment '${ENV_NAME}' ($(python3 -c 'import sys,json; print(len(json.loads(sys.argv[1])["streamsets_environment"]["stage_libs"]))' "${BODY}") stage libraries, ${CPUS} CPUs)..."
+echo "[INFO] Creating environment '${ENV_NAME}' ($(python3 -c 'import sys,json; print(len(json.loads(sys.argv[1])["streamsets_environment"]["stage_libs"]))' "${BODY}") stage libraries, ${CPUS} CPUs, provider ${PROVIDER:-default})..."
 cpdapi POST "${EM}/v1/streamsets_environments?project_id=${PROJECT_ID}" "${BODY}"
 api_ok "Creating the environment"
 ENVIRONMENT_ID="$(python3 -c 'import sys,json; print(json.loads(sys.argv[1])["metadata"]["asset_id"])' "${API_BODY}")"

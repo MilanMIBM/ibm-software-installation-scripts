@@ -27,32 +27,32 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 try:
     from .version_catalog import catalog_value
+    from . import legacy_version_resolution as _legacy
 except ImportError:
     sys.path.insert(0, HERE)
     from version_catalog import catalog_value
+    import legacy_version_resolution as _legacy
 
 PKG_CFK = "confluent-for-kubernetes"
 PKG_FKO = "cp-fko"
 PACKAGES = (PKG_CFK, PKG_FKO)
 
-# The catalog values this module falls back to when version_catalog.json cannot be read (same literals).
+# The catalog values this module falls back to when the catalog cannot be read: the builds from
+# legacy_version_resolution.py (the safety net of confluent_versions_master.yaml) plus the compat matrix.
 _OPERATOR_DEFAULTS = {
-    "cfk_channel": "3.4",
-    "cfk_csv": "confluent-for-kubernetes.v3.4.0",
-    "cfk_version": "3.4.0",
-    "cfk_init_tag": "3.4.0",
-    "fko_channel": "stable-v1.16",
-    "fko_csv": "cp-fko.v1.16.1-cp1",
-    "cmf_chart": "2.5.0",
-    "flink_sql_image": "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1",
+    key: _legacy.legacy_pin(f"confluent/operator/{key}")
+    for key in ("cfk_channel", "cfk_csv", "cfk_version", "cfk_init_tag",
+                "fko_channel", "fko_csv", "cmf_chart", "flink_sql_image")
+}
+_OPERATOR_DEFAULTS.update({
     "flink_version_max": "v2_2",
     "compat": {
-        "cfk": {"3.4": {"csv": "confluent-for-kubernetes.v3.4.0", "init_tag": "3.4.0", "cp_min": "7.6.0",
-                        "cp_max_exclusive": "8.5.0", "c3_min": "2.4.0", "c3_max_exclusive": "2.8.0"}},
-        "cmf": {"2.4": {"fko_channel": "stable-v1.15", "fko_csv": "cp-fko.v1.15.0-cp4", "min_cfk": "3.4"},
-                "2.5": {"fko_channel": "stable-v1.16", "fko_csv": "cp-fko.v1.16.1-cp1", "min_cfk": "3.4"}},
+        "cfk": {"3.4": {"csv": _OPERATOR_DEFAULTS["cfk_csv"], "init_tag": _OPERATOR_DEFAULTS["cfk_init_tag"],
+                        "cp_min": "7.6.0", "cp_max_exclusive": "8.5.0", "c3_min": "2.4.0", "c3_max_exclusive": "2.8.0"}},
+        "cmf": {"2.4": {"fko_channel": "stable-v1.15", "fko_csv": "cp-fko.v1.15.0-cp5", "min_cfk": "3.4"},
+                "2.5": {"fko_channel": "stable-v1.16", "fko_csv": _OPERATOR_DEFAULTS["fko_csv"], "min_cfk": "3.4"}},
     },
-}
+})
 
 # §2.3 - one place for the presets (0_, the notebook and the renderer fallback read them from here).
 KRAFT_PRESETS = {

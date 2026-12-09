@@ -6,7 +6,7 @@ How the Confluent Platform scripts under `scripts/install_confluent_platform/` r
 Deployments, ...). Both modes use the same scripts, the same config file and the same names for the things
 other tools read.
 
-Versions in this page are the defaults of 2026-11 (CFK 3.4.0, cp-fko 1.16.1-cp1, CMF 2.5.0). The design and
+Versions in this page are the defaults of 2026-11 (CFK 3.4.0, cp-fko 1.16.1-cp1, CMF 2.5.0; bumped 2026-12 to CFK 3.4.1, cp-fko 1.16.1-cp2, CMF 2.5.1, C3 2.7.1). The design and
 its open checks are in `.claude/plans/confluent-operator-install-mode/`.
 
 ## The toggle and its default
@@ -97,14 +97,17 @@ instance details, as in scripts mode. The Flink full installer likewise starts w
 
 | Item | Default | Variable |
 | --- | --- | --- |
-| CFK | channel `3.4`, CSV `confluent-for-kubernetes.v3.4.0` | `CONFLUENT_OPERATOR_CHANNEL`, `CONFLUENT_OPERATOR_STARTING_CSV` |
-| cp-fko | channel `stable-v1.16`, CSV `cp-fko.v1.16.1-cp1` | `FLINK_OLM_CHANNEL`, `FLINK_OLM_STARTING_CSV` |
-| CMF chart (operator mode) | `2.5.0` | `FLINK_CMF_CHART_VERSION` |
+| CFK | channel `3.4`, CSV `confluent-for-kubernetes.v3.4.1` | `CONFLUENT_OPERATOR_CHANNEL`, `CONFLUENT_OPERATOR_STARTING_CSV` |
+| cp-fko | channel `stable-v1.16`, CSV `cp-fko.v1.16.1-cp2` | `FLINK_OLM_CHANNEL`, `FLINK_OLM_STARTING_CSV` |
+| CMF chart (operator mode) | `2.5.1` | `FLINK_CMF_CHART_VERSION` |
 | Confluent Platform / C3 | as in scripts mode; CFK 3.4 runs CP 7.6.0 to 8.4.x and C3 2.4 to 2.7 | `CONFLUENT_VERSION`, `CONFLUENT_C3_VERSION` |
 
 - The CMF version determines the cp-fko channel (CMF 2.5 needs cp-fko 1.16, CMF 2.4 needs 1.15).
   A `FLINK_OLM_CHANNEL` that does not match is an error. The pairs live in
-  `src/helpers/version_catalog.json` (`confluent/operator`).
+  `src/helpers/version_catalog.json` (`confluent/operator/compat`).
+- All the defaults above (and the platform, C3, Flink and image versions of both modes) are set in
+  `src/helpers/confluent_versions_master.yaml`. Give CFK and cp-fko one version each there; the channel, CSV
+  and init-container tag follow from it.
 - `--autoselect-latest` (full installers, operator steps, Flink 1.1) reads the newest compatible set from the
   live catalog and the Confluent Helm index. It prints that set next to the pinned one and uses it for **new**
   installs only. `--persist` writes the set to the config. An operator that is already installed is never
@@ -151,7 +154,7 @@ Mirroring, with `scripts/private_registry_mirroring/`:
   connected cluster:
 
   ```bash
-  oc get csv confluent-for-kubernetes.v3.4.0 -n <namespace> \
+  oc get csv confluent-for-kubernetes.v3.4.1 -n <namespace> \
     -o jsonpath='{.spec.install.spec.deployments[0].spec.template.spec.containers[0].image}'
   ```
 
@@ -237,7 +240,7 @@ deleted, CFK deletes its PVCs (`data0-*`, `data-*`, `prometheus-data-*`). With a
 
 ## Flink add-on
 
-- **cp-fko through OLM** (`FLINK_OPERATOR_SOURCE=olm`) in `PROJECT_CONFLUENT_FLINK`, paired with CMF 2.5.0.
+- **cp-fko through OLM** (`FLINK_OPERATOR_SOURCE=olm`) in `PROJECT_CONFLUENT_FLINK`, paired with CMF 2.5.1.
   CMF runs under `restricted-v2`, with no `anyuid` grant.
 - **CMF resources** (`FLINK_CMF_RESOURCE_MODE`): `cli` creates the environment through the CMF CLI and REST,
   as in scripts mode. `cfk` (the default when the source is not `helm`) uses CFK CRs `CMFRestClass`,

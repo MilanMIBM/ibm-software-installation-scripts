@@ -202,7 +202,7 @@ def test_kraft_presets_and_fko_pairs():
     assert cfg.kraft_preset("xsmall")["CONFLUENT_KRAFT_REPLICAS"] == "1"
     assert set(cfg.KRAFT_PRESETS) == {"xsmall", "small", "medium", "large"}
     assert all(set(p) == set(cfg.KRAFT_PRESETS["small"]) for p in cfg.KRAFT_PRESETS.values())
-    assert cfg.fko_for_cmf("2.5.0") == {"channel": "stable-v1.16", "csv": "cp-fko.v1.16.1-cp1", "min_cfk": "3.4"}
+    assert cfg.fko_for_cmf("2.5.0") == {"channel": "stable-v1.16", "csv": "cp-fko.v1.16.1-cp2", "min_cfk": "3.4"}
     assert cfg.fko_for_cmf("2.4.2")["channel"] == "stable-v1.15"
     with pytest.raises(KeyError):
         cfg.fko_for_cmf("9.9.0")
@@ -224,7 +224,7 @@ def test_cli_commands():
     env = {**BASE, **FLINK}
     assert _cli("plan", env=env).stdout.splitlines() == [f"confluent {CFK} {FKO}", f"confluent-flink {CFK} {FKO}"]
     assert _cli("resolve", "cmf-mode", env=env).stdout.strip() == "cfk"
-    assert _cli("fko-for-cmf", "2.5.0").stdout.strip() == "stable-v1.16 cp-fko.v1.16.1-cp1"
+    assert _cli("fko-for-cmf", "2.5.0").stdout.strip() == "stable-v1.16 cp-fko.v1.16.1-cp2"
     assert 'CONFLUENT_KRAFT_REPLICAS="3"' in _cli("kraft-preset", "small").stdout
     out = _cli("check", "--scope", "platform", "--license-present", "true", env={**GOOD, "CONFLUENT_KRAFT_REPLICAS": "4"})
     assert json.loads(out.stdout)["errors"] == ["CONFLUENT_KRAFT_REPLICAS='4' must be an odd number >= 1"]

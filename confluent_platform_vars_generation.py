@@ -1333,7 +1333,7 @@ def _(
     sortable_kv,
     widget_controlled_keys,
 ):
-    # Operator source (not helm): CMF 2.5.0 and its SQL image are the defaults shown
+    # Operator source (not helm): CMF 2.5.1 and its SQL image are the defaults shown
     _overrides = flink_operator_mode_overrides if flink_operator_source != "helm" else {}
     def _kv(label, records):
         return sortable_kv(

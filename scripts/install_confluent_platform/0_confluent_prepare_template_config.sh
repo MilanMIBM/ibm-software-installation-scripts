@@ -434,8 +434,8 @@ fi
 # absent is appended once, with its default; values already present are left
 # exactly as they are, so hand edits survive.
 # ------------------------------------------------------------------------------
-# Version and image defaults come from src/helpers/version_catalog.json (the
-# literals these entries carried before, when it cannot be read).
+# Version and image defaults come from src/helpers/confluent_versions_master.yaml
+# (through vr_catalog; legacy_version_resolution.py when it cannot be read).
 _cat_version="$(vr_catalog confluent/version)"
 _cat_connect="$(vr_catalog confluent/connect_image)"
 _cat_ldap="$(vr_catalog confluent/ldap_image)"
@@ -443,7 +443,7 @@ _cat_keycloak="$(vr_catalog confluent/keycloak_image)"
 _cat_c3="$(vr_catalog confluent/c3_version)"
 _platform_defaults=(
     "CONFLUENT_VERSION|${_cat_version}|"'# ---- Images ------------------------------------------------------------------
-# Tag applied to every confluentinc/cp-* image. "latest" tracks the newest but rely on a named versiion like 8.2.0
+# Tag applied to every confluentinc/cp-* image. "latest" tracks the newest but rely on a named versiion like 8.4.1
 # published build; pin a version (7.5.0, 8.0.0, ...) for a reproducible install.'
     'CONFLUENT_REGISTRY|docker.io/confluentinc|# Registry the cp-* images are pulled from. Override for an air-gapped mirror.'
     "CONFLUENT_CONNECT_IMAGE|${_cat_connect}|"'# The Connect image ships from a separate org with the datagen connector baked
@@ -455,7 +455,7 @@ _platform_defaults=(
 # the cp-kafka-connect pair), and none of them bundle any connector - only
 # confluent-hub-client. They differed in the 6.x/7.x era; they no longer do, and
 # the -base names are deprecated in CP 8.3.0 for removal in 8.4.0. Verified on
-# 8.2.0: /usr/share/confluent-hub-components is empty and only the platform
+# 8.4.1: /usr/share/confluent-hub-components is empty and only the platform
 # libs sit in /usr/share/java.
 #
 # To ship extra connectors, build a derived image - there is no supported
@@ -688,10 +688,9 @@ fi
 # SASL forcing of plan O9 (CFK components authenticate with PLAIN), and notes.
 # ------------------------------------------------------------------------------
 if [[ "${DEPLOY_MODE}" == operator ]]; then
-    _cat_or() { vr_catalog "$1" 2>/dev/null || print -r -- "$2"; }
-    _cat_cfk_channel="$(_cat_or confluent/operator/cfk_channel 3.4)"
-    _cat_cfk_csv="$(_cat_or confluent/operator/cfk_csv confluent-for-kubernetes.v3.4.0)"
-    _cat_cfk_init_tag="$(_cat_or confluent/operator/cfk_init_tag 3.4.0)"
+    _cat_cfk_channel="$(vr_catalog confluent/operator/cfk_channel)"
+    _cat_cfk_csv="$(vr_catalog confluent/operator/cfk_csv)"
+    _cat_cfk_init_tag="$(vr_catalog confluent/operator/cfk_init_tag)"
     _operator_defaults=(
         'CONFLUENT_OPERATOR_SOURCE|olm|# ---- Operators (OLM) ----------------------------------------------------------
 # olm = this repo installs Confluent for Kubernetes through OLM (Subscription in
