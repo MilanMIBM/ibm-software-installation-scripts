@@ -50,6 +50,7 @@ scripts/install_janusgraph/0_x_full_quick_install_script/full_janusgraph_install
 | details | `2.4_get_instance_details.sh` | Instance details file and a connection example |
 | init-graphs | `3_post_install/3.0_init_graphs.sh` | Graph template and each graph in `JANUSGRAPH_GRAPHS` (one request per graph) |
 | smoke | `3.1_smoke_test.sh` | Read query on every graph through the pod and the Service |
+| (on demand) | `3.2_toggle_external_access.sh` | Not in the chain. Each run flips the password-protected Route on or off (`--on`, `--off`, `--status`); refuses to keep it if the server answers without credentials; refreshes the details file. Does not edit `JANUSGRAPH_ENDPOINT_MODE`, so 2.3 re-applies that setting |
 
 Every step takes `-h`, `--dry-run` and `--backend`, and is safe to re-run. Toggles for the chain: `DO_RESOLVE DO_ROLE DO_VERIFY_CQL
 DO_NAMESPACE DO_RENDER DO_DEPLOY DO_EXPOSE DO_DETAILS DO_INIT_GRAPHS DO_SMOKE` (all `true`). Clients use the per-graph traversal

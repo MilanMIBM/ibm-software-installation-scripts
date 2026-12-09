@@ -30,6 +30,7 @@ STEPS = {
     "2.4": f"{JG}/2_deploy_janusgraph/2.4_get_instance_details.sh",
     "3.0": f"{JG}/3_post_install/3.0_init_graphs.sh",
     "3.1": f"{JG}/3_post_install/3.1_smoke_test.sh",
+    "3.2": f"{JG}/3_post_install/3.2_toggle_external_access.sh",
     "chain": f"{JG}/0_x_full_quick_install_script/full_janusgraph_installprocess.sh",
 }
 MUTATING = {"apply", "create", "delete", "patch", "label", "annotate", "adm", "rollout", "scale", "replace", "set"}
@@ -517,6 +518,63 @@ def test_smoke_passes_on_every_graph_via_pod_and_service(step):
 def test_smoke_fails_when_service_unreachable(step):
     r = step("3.1", responses=smoke_responses(code="503"))
     assert r.returncode != 0 and "FAIL" in r.stdout and "Smoke test failed" in r.stderr
+
+
+# --- 3.2 toggle external access ----------------------------------------------------------------------------------
+
+ROUTE_GET = r"^get route janusgraph -n janusgraph --ignore-not-found"
+ROUTE_ON = {"match": ROUTE_GET, "stdout": "janusgraph-scripts|jg.apps.example.com"}
+CURL = r"-X POST .*https://jg\.apps\.example\.com/"
+
+
+def toggle_on_responses(code="401"):
+    return [{"match": ROUTE_GET, "stdout": "", "max": 1},
+            {"match": r"^get route janusgraph -n janusgraph -o jsonpath=\{\.spec\.host\}", "stdout": "jg.apps.example.com"},
+            {"tool": "curl", "match": CURL, "stdout": code},
+            {"match": r"^get route janusgraph -n janusgraph --ignore-not-found", "stdout": "janusgraph-scripts|jg.apps.example.com"},
+            *secrets()]
+
+
+def test_toggle_off_to_on_applies_route_and_checks_password(step):
+    render_first(step)
+    r = step("3.2", responses=toggle_on_responses())
+    assert r.returncode == 0, r.stderr
+    assert any(c.startswith("oc apply -f") and c.endswith("route.yaml") for c in r.calls)
+    assert not any(c.startswith("oc delete") for c in r.calls)
+    assert "Password check passed" in r.stderr + r.stdout and "wss://jg.apps.example.com/gremlin" in r.stdout + r.stderr
+    assert 'Client("wss://jg.apps.example.com/gremlin"' in r.stdout and "gremPW456" not in r.stdout   # details refreshed (2.4)
+
+
+def test_toggle_on_to_off_deletes_our_route_only(step):
+    r = step("3.2", responses=[ROUTE_ON, *secrets()])
+    assert r.returncode == 0, r.stderr
+    assert any(c.startswith("oc delete route -n janusgraph -l app.kubernetes.io/managed-by=janusgraph-scripts,app.kubernetes.io/instance=janusgraph") for c in r.calls)
+    assert not any(c.startswith("oc apply") for c in r.calls)
+
+
+def test_toggle_on_removes_route_when_server_answers_without_password(step):
+    render_first(step)
+    r = step("3.2", responses=toggle_on_responses(code="200"))
+    assert r.returncode != 0 and "WITHOUT credentials" in r.stderr
+    assert any(c.startswith("oc delete route") for c in r.calls)
+
+
+def test_toggle_renders_when_route_yaml_missing(step):
+    r = step("3.2", "--dry-run", responses=[{"match": ROUTE_GET, "stdout": ""}])
+    assert r.returncode == 0, r.stderr
+    assert r.writes == []
+
+
+def test_toggle_refuses_foreign_route(step):
+    r = step("3.2", responses=[{"match": ROUTE_GET, "stdout": "|other.apps.example.com"}])
+    assert r.returncode != 0 and "not created by these scripts" in r.stderr
+    assert r.writes == []
+
+
+def test_toggle_status_changes_nothing(step):
+    r = step("3.2", "--status", responses=[ROUTE_ON])
+    assert r.returncode == 0, r.stderr
+    assert "External access: ON" in r.stderr + r.stdout and r.writes == []
 
 
 # --- chain ----------------------------------------------------------------------------------------------------

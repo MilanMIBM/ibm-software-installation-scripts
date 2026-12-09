@@ -35,7 +35,8 @@ INTERNAL="ws://${N}.${NS}.svc:8182/gremlin"
 HTTP="http://${N}.${NS}.svc:8182"
 PUBLIC=""; PUBLIC_HTTP=""
 HOST="$(oc get route "${N}" -n "${NS}" -o jsonpath='{.spec.host}' 2>/dev/null || true)"
-[[ -n "${HOST}" && "${JANUSGRAPH_ENDPOINT_MODE}" != local ]] && { PUBLIC="wss://${HOST}/gremlin"; PUBLIC_HTTP="https://${HOST}"; }
+# The Route itself is the truth (3.2_toggle_external_access.sh can add or remove it regardless of the configured mode).
+[[ -n "${HOST}" ]] && { PUBLIC="wss://${HOST}/gremlin"; PUBLIC_HTTP="https://${HOST}"; }
 USER_="$(jg_secret "${N}-gremlin" username)"; PASS_="$(jg_secret "${N}-gremlin" password)"
 GRAPHS="${JANUSGRAPH_GRAPHS}"
 if ! ${JG_DRY_RUN} && [[ -n "$(jg_pods 2>/dev/null)" ]]; then
