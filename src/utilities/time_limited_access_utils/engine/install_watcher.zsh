@@ -12,6 +12,8 @@
 #     openshift-config, a Role on platform-auth-idp-credentials in each
 #     Software Hub namespace, and a Role on ConfigMaps / Secrets in its own
 #     namespace (the records and held logins)
+#   - Secret tla-concert-keycloak (when a Concert Hub exists): only the Hub
+#     Keycloak admin sign-in, for the Concert adapter
 #   - ConfigMap tla-sweeper-script with every engine/*.py file, mounted at /fix
 #   - CronJob tla-sweeper running 'python3 -I /fix/tla.py sweep --mode pod' on
 #     the cluster's openshift/cli image
@@ -161,6 +163,8 @@ _tla_pod_spec() {   # <indent> <args...>
     # Protected admin names (usernames, not secrets): the sweeper refuses them too.
     [[ -n "${OCP_USERNAME:-}" ]] && env_lines+="- {name: OCP_USERNAME, value: $(_tla_yq "${OCP_USERNAME}")}"$'\n'
     [[ -n "${CPD_USERNAME:-}" ]] && env_lines+="- {name: CPD_USERNAME, value: $(_tla_yq "${CPD_USERNAME}")}"$'\n'
+    [[ -n "${CONCERT_ADMIN_USERNAME:-}" ]] && env_lines+="- {name: CONCERT_ADMIN_USERNAME, value: $(_tla_yq "${CONCERT_ADMIN_USERNAME}")}"$'\n'
+    [[ -n "${TLA_CONCERT_PROTECTED:-}" ]] && env_lines+="- {name: TLA_CONCERT_PROTECTED, value: $(_tla_yq "${TLA_CONCERT_PROTECTED}")}"$'\n'
     [[ -n "${TLA_TOMBSTONE_DAYS:-}" ]] && env_lines+="- {name: TLA_TOMBSTONE_DAYS, value: $(_tla_yq "${TLA_TOMBSTONE_DAYS}")}"$'\n'
     # How often the CronJob runs (_tla_sweep_interval), for the engine's timing.
     [[ -n "${_TLA_SWEEP_IV:-}" ]] && env_lines+="- {name: TLA_SWEEP_INTERVAL, value: $(_tla_yq "${_TLA_SWEEP_IV}")}"$'\n'
@@ -456,6 +460,28 @@ _tla_blast_radius_note() {
 EOF
 }
 
+# The Concert adapter's sign-in for the pod (tla_concert.py): when this cluster
+# has a Concert Hub, the Secret tla-concert-keycloak in the watcher namespace
+# gets only the Hub Keycloak admin sign-in, namespace, URL and realm, so the
+# sweeper never reads the Hub's app-cfg-oob-secret (it also holds database
+# passwords). Written by the same code the engine runs on each local 'set'.
+_tla_concert_secret() {
+    "${TLA_PYTHON:-python3}" -I - "${TLA_WATCHER_ENGINE_DIR}" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import tla_adapters, tla_concert, tla_kube
+ctx = tla_adapters.Context(tla_kube.Kube(), mode="local")
+info = tla_concert.where(ctx)
+if info is None:
+    print("[INFO] No Concert Hub found (no secret %s in TLA_CONCERT_NAMESPACE / PROJECT_CONCERT_HUB / %s): "
+          "the sweeper leaves Concert out." % (tla_concert.HUB_SECRET, tla_concert.DEFAULT_NAMESPACE))
+    sys.exit(0)
+tla_concert.sync_pod_secret(ctx, info)
+print("[INFO] Concert Hub in %s: Keycloak sign-in for the sweeper in secret %s/%s (realm %s)"
+      % (info["namespace"], ctx.namespace, tla_concert.POD_SECRET, info["realm"]))
+PY
+}
+
 # Usage: tla_watcher_install [--schedule CRON] [--print] [--dry-run] [--no-workspace-delete]
 tla_watcher_install() {
     local schedule="${TLA_WATCHER_DEFAULT_SCHEDULE}" print_only=false dry_run=false ws_delete=true
@@ -509,6 +535,9 @@ tla_watcher_install() {
     fi
     print -r -- "${objects}" | oc apply "${dry[@]}" -f -
     print -r -- "${cm_json}" | oc apply --server-side --force-conflicts --field-manager=tla-install-watcher "${dry[@]}" -f -
+    if [[ "${dry_run}" != true ]]; then
+        _tla_concert_secret || echo "[WARN] Could not write the Concert sign-in for the sweeper; Concert users stay pending until a local run writes it." >&2
+    fi
     _tla_blast_radius_note
     if [[ "${dry_run}" != true ]]; then
         echo "[INFO] Watcher installed. It runs '${schedule}'; an expiry can be late by up to one interval${_TLA_SWEEP_IV:+ (${_TLA_SWEEP_IV})}."
@@ -552,9 +581,9 @@ tla_watcher_uninstall() {
         read -r answer || answer=""
         [[ "${answer}" == purge ]] || { echo "[INFO] Cancelled: nothing was removed."; return 1; }
     fi
-    echo "[INFO] Removing the watcher (CronJob, jobs, ServiceAccount, roles, engine ConfigMap)"
+    echo "[INFO] Removing the watcher (CronJob, jobs, ServiceAccount, roles, engine ConfigMap, Concert sign-in copy)"
     # Records carry another label, so they stay.
-    oc -n "${TLA_WATCHER_NS}" delete cronjob,job,configmap,serviceaccount \
+    oc -n "${TLA_WATCHER_NS}" delete cronjob,job,configmap,serviceaccount,secret \
         -l "${TLA_WATCHER_LABEL}=sweeper" --ignore-not-found "${dry[@]}"
     oc delete role,rolebinding -A -l "${TLA_WATCHER_LABEL}=sweeper" --ignore-not-found "${dry[@]}"
     oc delete clusterrole,clusterrolebinding -l "${TLA_WATCHER_LABEL}=sweeper" --ignore-not-found "${dry[@]}"

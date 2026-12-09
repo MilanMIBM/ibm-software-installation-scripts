@@ -16,7 +16,8 @@ anything else); the engine keeps that adapter in `pending` and retries on the ne
 "Derived" adapters (derived_from = "openshift") only report in discover(); the engine never calls their
 deactivate/delete.
 
-REGISTRY is filled on first use from the modules tla_openshift, tla_softwarehub, tla_derived (in that order). Each
+REGISTRY is filled on first use from the modules tla_openshift, tla_softwarehub, tla_concert, tla_derived (in that
+order). Each
 module exposes ADAPTERS = [instances] (or a single ADAPTER). A module that is not there is skipped quietly; a module
 that fails to import for another reason is kept in REGISTRY_ERRORS, and `sweep` refuses to run with it.
 
@@ -36,7 +37,7 @@ if _HERE not in sys.path:
 
 import tla_time  # noqa: E402
 
-ADAPTER_MODULES = ("tla_openshift", "tla_softwarehub", "tla_derived")
+ADAPTER_MODULES = ("tla_openshift", "tla_softwarehub", "tla_concert", "tla_derived")
 
 _UNSET = object()
 

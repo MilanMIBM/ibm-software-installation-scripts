@@ -254,9 +254,13 @@ else
 fi
 
 # The engine reads these from its environment (Software Hub URL and sign-in, the
-# protected admin names, limits). Exported here in case the config only set them.
+# Concert Hub Keycloak settings of tla_concert.py, the protected admin names,
+# limits). Exported here in case the config only set them.
 for _v in CPD_URL CPD_USERNAME CPD_PASSWORD PROJECT_CPD_INST_OPERANDS OCP_USERNAME \
-          TLA_MAX_DURATION TLA_TZ TLA_NAMESPACE TLA_SWEEP_INTERVAL TLA_TOMBSTONE_DAYS HTPASSWD_SECRET_NAME; do
+          TLA_MAX_DURATION TLA_TZ TLA_NAMESPACE TLA_SWEEP_INTERVAL TLA_TOMBSTONE_DAYS HTPASSWD_SECRET_NAME \
+          PROJECT_CONCERT_HUB CONCERT_ADMIN_USERNAME TLA_CONCERT_NAMESPACE TLA_CONCERT_REALM TLA_CONCERT_ADMIN_REALM \
+          TLA_CONCERT_KC_URL TLA_CONCERT_KC_ADMIN_USERNAME TLA_CONCERT_KC_ADMIN_PASSWORD TLA_CONCERT_VERIFY_TLS \
+          TLA_CONCERT_PROTECTED; do
     [[ -n "${(P)_v:-}" ]] && export "${_v}"
 done
 unset _v

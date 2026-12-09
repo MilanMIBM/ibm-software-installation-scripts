@@ -496,7 +496,7 @@ def protected_reason(ctx: Context, kind: str, name: str, full: bool = True,
             if me and name == me:
                 return "that is you (oc whoami)", True
         static = set(STATIC_PROTECTED)
-        for key in ("CPD_USERNAME", "OCP_USERNAME"):
+        for key in ("CPD_USERNAME", "OCP_USERNAME", "CONCERT_ADMIN_USERNAME"):
             v = (ctx.env.get(key) or "").strip()
             if v:
                 static.add(v)
