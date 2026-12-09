@@ -39,7 +39,7 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 #   --project <name|id>     project that owns the environment (default: search all)
 #   --provider docker|podman  override the provider from the environment config
 #   --local                 run the container locally instead of on OpenShift
-#   --image-tag <tag>       engine image tag (default: from environment, else JDK17_7.7.0)
+#   --image-tag <tag>       engine image tag (default: from environment, else 7.9.0)
 #   --cpus <n>              CPUs for the engine (default: from environment, else 4.0)
 #   --replicas <n>          number of engines (default: keep the current count, 1 for a new one)
 #   --project-id <id>       StreamSets project id      } both set = skip the
@@ -207,7 +207,7 @@ print(walk(e))
 
 PROVIDER="${PROVIDER:-$(env_field provider)}"
 IMAGE_TAG="${IMAGE_TAG:-$(env_field version)}"
-IMAGE_TAG="${IMAGE_TAG:-JDK17_7.7.0}"
+IMAGE_TAG="${IMAGE_TAG:-7.9.0}"
 if [[ -z "${CPUS}" ]]; then
   CPUS="$(env_field cpus)"
   CPUS="${CPUS:-4.0}"

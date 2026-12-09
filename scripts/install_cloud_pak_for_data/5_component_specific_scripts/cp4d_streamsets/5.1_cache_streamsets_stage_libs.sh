@@ -41,8 +41,11 @@ _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]];
 #
 # Usage:
 #   ./5.1_cache_streamsets_stage_libs.sh [--image-tag <tag>] [--storage-class <rwx class>] [--size <n>Gi]
+#                                        [--parallel <n>]
+#   --parallel <n>   layers downloaded at once (default 6)
 #
-# Env vars (flags win): SSET_IMAGE_TAG, SSET_STAGELIBS_STORAGE_CLASS, SSET_STAGELIBS_SIZE
+# Env vars (flags win): SSET_IMAGE_TAG, SSET_STAGELIBS_STORAGE_CLASS, SSET_STAGELIBS_SIZE,
+#   SSET_STAGELIBS_PARALLEL, SSET_STAGELIBS_BUFFER_GB (download lead over unpacking, default 4)
 # =============================================================================
 
 NAMESPACE="cpd-streamsets-engine"
@@ -52,17 +55,21 @@ LIBS_REPO="cp.icr.io/cp/cpd/ibm-streamsets-datacollector-libs"
 # a PVC whose value matches the libs image it would otherwise mount.
 READY_ANNOTATION="streamsets/stagelibs-image"
 
-IMAGE_TAG="${SSET_IMAGE_TAG:-JDK17_7.7.0}"
+IMAGE_TAG="${SSET_IMAGE_TAG:-7.9.0}"
 # Empty: STG_CLASS_FILE from cpd_vars.sh, else the first CephFS / NFS / file storage class.
 STORAGE_CLASS="${SSET_STAGELIBS_STORAGE_CLASS:-${STG_CLASS_FILE:-}}"
 SIZE="${SSET_STAGELIBS_SIZE:-20Gi}"
 COPY_TIMEOUT_MIN=60
+# Layers downloaded at once, and how far (GB, compressed) downloads may run ahead of unpacking.
+PARALLEL="${SSET_STAGELIBS_PARALLEL:-6}"
+BUFFER_GB="${SSET_STAGELIBS_BUFFER_GB:-4}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --image-tag)     IMAGE_TAG="$2"; shift 2 ;;
     --storage-class) STORAGE_CLASS="$2"; shift 2 ;;
     --size)          SIZE="$2"; shift 2 ;;
+    --parallel)      PARALLEL="$2"; shift 2 ;;
     *) echo "[ERROR] unknown argument: $1" >&2; exit 1 ;;
   esac
 done
@@ -166,7 +173,9 @@ oc create configmap "${JOB_NAME}-script" -n "${NAMESPACE}" --dry-run=client -o y
   --from-file=extract.py=/dev/stdin <<'PY' | oc apply -f - >/dev/null
 # Unpacks LIBS_IMAGE (registry/repo:tag) into /cache, layer by layer.
 # Prints TOTAL_KB / COPIED_KB (compressed bytes downloaded) for the progress bar.
-import base64, json, os, re, subprocess, sys, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, json, os, re, stat, subprocess, sys, threading, time, traceback
+import urllib.error, urllib.parse, urllib.request
+from concurrent.futures import ThreadPoolExecutor
 
 image, arch, dest = os.environ["LIBS_IMAGE"], os.environ.get("ARCH", "amd64"), "/cache"
 registry, rest = image.split("/", 1)
@@ -181,13 +190,18 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 opener = urllib.request.build_opener(NoRedirect)
 token = None
+sign_in_lock = threading.Lock()
 
 def get(path, accept=None):
     """GET https://<registry>/v2/<path>, signing in on a Bearer challenge and
-    following redirects (to blob storage) without the registry credentials."""
+    following redirects (to blob storage) without the registry credentials.
+    The token is short-lived (a multi-GB copy outlives it), so a 401 with a
+    token in hand just signs in again; only a 401 right after a fresh sign-in
+    is an error."""
     global token
     url = "https://%s/v2/%s" % (registry, path)
-    for _ in range(2):
+    fresh = False
+    for _ in range(3):
         req = urllib.request.Request(url)
         if accept:
             req.add_header("Accept", accept)
@@ -198,14 +212,19 @@ def get(path, accept=None):
         except urllib.error.HTTPError as e:
             if e.code in (301, 302, 303, 307, 308):
                 return urllib.request.urlopen(e.headers["Location"], timeout=300)
-            if e.code != 401 or token:
+            if e.code != 401 or fresh:
                 raise
-            ch = dict(re.findall(r'(\w+)="([^"]*)"', e.headers.get("WWW-Authenticate", "")))
-            q = urllib.parse.urlencode({k: ch[k] for k in ("service", "scope") if k in ch})
-            treq = urllib.request.Request(ch["realm"] + "?" + q)
-            treq.add_header("Authorization", "Basic " + basic)
-            body = json.load(urllib.request.urlopen(treq, timeout=60))
-            token = body.get("token") or body.get("access_token")
+            stale = token
+            with sign_in_lock:
+                # Another download may have signed in again already.
+                if token == stale:
+                    ch = dict(re.findall(r'(\w+)="([^"]*)"', e.headers.get("WWW-Authenticate", "")))
+                    q = urllib.parse.urlencode({k: ch[k] for k in ("service", "scope") if k in ch})
+                    treq = urllib.request.Request(ch["realm"] + "?" + q)
+                    treq.add_header("Authorization", "Basic " + basic)
+                    body = json.load(urllib.request.urlopen(treq, timeout=60))
+                    token = body.get("token") or body.get("access_token")
+            fresh = True
     raise SystemExit("could not sign in to " + registry)
 
 MANIFESTS = ",".join([
@@ -213,7 +232,13 @@ MANIFESTS = ",".join([
     "application/vnd.oci.image.index.v1+json",
     "application/vnd.docker.distribution.manifest.v2+json",
     "application/vnd.oci.image.manifest.v1+json"])
-manifest = json.load(get("%s/manifests/%s" % (repo, tag), MANIFESTS))
+try:
+    manifest = json.load(get("%s/manifests/%s" % (repo, tag), MANIFESTS))
+except urllib.error.HTTPError as e:
+    if e.code != 404:
+        raise
+    tags = json.load(get("%s/tags/list" % repo)).get("tags", [])
+    raise SystemExit("tag %s not found in %s/%s. Available tags: %s (pass --image-tag)" % (tag, registry, repo, " ".join(tags)))
 if "manifests" in manifest:
     pick = [m for m in manifest["manifests"]
             if m.get("platform", {}).get("os") == "linux" and m.get("platform", {}).get("architecture") == arch]
@@ -225,35 +250,117 @@ total = sum(l["size"] for l in layers)
 print("TOTAL_KB=%d" % (total // 1024), flush=True)
 print("%d layers, %.2f GB compressed" % (len(layers), total / 1e9), flush=True)
 
-done, last = 0, 0.0
-for i, layer in enumerate(layers, 1):
+for layer in layers:
     if "zstd" in layer["mediaType"]:
         raise SystemExit("zstd layers are not supported: " + layer["digest"])
-    flags = ["-xzf" if "gzip" in layer["mediaType"] else "-xf", "-", "-C", dest,
-             "--no-same-owner", "--no-same-permissions", "--delay-directory-restore"]
-    tar = subprocess.Popen(["tar"] + flags, stdin=subprocess.PIPE)
-    resp = get("%s/blobs/%s" % (repo, layer["digest"]))
-    while True:
-        chunk = resp.read(1 << 20)
-        if not chunk:
-            break
-        tar.stdin.write(chunk)
-        done += len(chunk)
-        if time.time() - last >= 5:
-            print("COPIED_KB=%d" % (done // 1024), flush=True)
-            last = time.time()
-    tar.stdin.close()
-    if tar.wait() != 0:
+
+# Downloads run PARALLEL at a time into /blobs (node-local emptyDir), at most
+# BUFFER_GB ahead of the unpacking; one connection per layer is limited to a few
+# MB/s by the registry, several together are not. Layers are unpacked strictly in
+# order, since a later layer may delete or overwrite an earlier one's files.
+PARALLEL = max(1, int(os.environ.get("PARALLEL") or 6))
+BUDGET = int(float(os.environ.get("BUFFER_GB") or 4) * 1e9)
+BLOBS = "/blobs"
+lock = threading.Lock()
+done = 0
+
+def fetch(layer):
+    """Download one blob into BLOBS, checking its digest; up to 3 attempts."""
+    global done
+    algo, hexd = layer["digest"].split(":", 1)
+    path = os.path.join(BLOBS, hexd)
+    for attempt in (1, 2, 3):
+        got = 0
+        try:
+            h = hashlib.new(algo)
+            resp = get("%s/blobs/%s" % (repo, layer["digest"]))
+            with open(path, "wb") as f:
+                while True:
+                    chunk = resp.read(1 << 20)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    h.update(chunk)
+                    got += len(chunk)
+                    with lock:
+                        done += len(chunk)
+            if h.hexdigest() != hexd:
+                raise IOError("digest mismatch (%d of %d bytes)" % (got, layer["size"]))
+            return path
+        except Exception as e:
+            with lock:
+                done -= got
+            if attempt == 3:
+                raise
+            print("retrying %s after: %s" % (layer["digest"][:19], e), flush=True)
+            time.sleep(5 * attempt)
+
+stop = threading.Event()
+def report():
+    while not stop.wait(5):
+        print("COPIED_KB=%d" % (done // 1024), flush=True)
+threading.Thread(target=report, daemon=True).start()
+
+def unpack(i, layer, path):
+    mode = "-xvzf" if "gzip" in layer["mediaType"] else "-xvf"
+    tar = subprocess.run(["tar", mode, path, "-C", dest, "--no-same-owner", "--no-same-permissions",
+                          "--delay-directory-restore"], stdout=subprocess.PIPE, universal_newlines=True)
+    os.remove(path)
+    if tar.returncode != 0:
         raise SystemExit("tar failed on layer %d (%s)" % (i, layer["digest"]))
-    # Whiteouts: '.wh.<name>' deletes <name> from earlier layers.
-    for root, dirs, files in os.walk(dest):
-        for f in files:
-            if f.startswith(".wh."):
-                if f != ".wh..wh..opq":
-                    subprocess.run(["rm", "-rf", os.path.join(root, f[4:])])
-                os.remove(os.path.join(root, f))
+    # Only this layer's entries need looking at (walking the whole tree after each
+    # layer is slow on CephFS). Whiteouts: '.wh.<name>' deletes <name> from earlier layers.
+    dirs = set()
+    for name in tar.stdout.splitlines():
+        name = name.strip()
+        if name.startswith("./"):
+            name = name[2:]
+        if not name:
+            continue
+        parent, base = os.path.split(name.rstrip("/"))
+        if base.startswith(".wh."):
+            if base != ".wh..wh..opq":
+                subprocess.run(["rm", "-rf", os.path.join(dest, parent, base[4:])])
+            try:
+                os.remove(os.path.join(dest, parent, base))
+            except OSError:
+                pass
+            continue
+        while parent and parent not in dirs:
+            dirs.add(parent)
+            parent = os.path.dirname(parent)
+        if name.endswith("/"):
+            dirs.add(name.rstrip("/"))
     # Read-only directories would block the next layer.
-    subprocess.run(["find", dest, "-type", "d", "!", "-perm", "-u+w", "-exec", "chmod", "u+w", "{}", "+"])
+    for d in dirs:
+        full = os.path.join(dest, d)
+        try:
+            st = os.lstat(full)
+            if stat.S_ISDIR(st.st_mode) and not st.st_mode & stat.S_IWUSR:
+                os.chmod(full, st.st_mode | stat.S_IWUSR)
+        except OSError:
+            pass
+
+try:
+    pool = ThreadPoolExecutor(PARALLEL)
+    futures, nxt, ahead = {}, 0, 0
+    for i, layer in enumerate(layers):
+        # Queue downloads up to BUDGET bytes ahead (always at least the next layer).
+        while nxt < len(layers) and (nxt <= i or ahead + layers[nxt]["size"] <= BUDGET):
+            futures[nxt] = pool.submit(fetch, layers[nxt])
+            ahead += layers[nxt]["size"]
+            nxt += 1
+        path = futures.pop(i).result()
+        unpack(i + 1, layer, path)
+        ahead -= layer["size"]
+        print("UNPACKED=%d" % (i + 1), flush=True)
+except BaseException as e:
+    # Don't wait for the other downloads on the way out.
+    stop.set()
+    traceback.print_exc()
+    sys.stdout.flush()
+    os._exit(1)
+stop.set()
 print("COPIED_KB=%d" % (done // 1024), flush=True)
 PY
 
@@ -280,6 +387,8 @@ spec:
         - name: script
           configMap:
             name: ${JOB_NAME}-script
+        - name: blobs
+          emptyDir: {}
         - name: cache
           persistentVolumeClaim:
             claimName: ${PVC_NAME}
@@ -294,6 +403,10 @@ spec:
               value: ${LIBS_IMAGE}
             - name: ARCH
               value: ${ARCH}
+            - name: PARALLEL
+              value: "${PARALLEL}"
+            - name: BUFFER_GB
+              value: "${BUFFER_GB}"
           command: ["sh", "-c"]
           args:
             - |
@@ -313,10 +426,14 @@ spec:
               readOnly: true
             - name: cache
               mountPath: /cache
+            - name: blobs
+              mountPath: /blobs
           resources:
             requests:
               cpu: 500m
               memory: 256Mi
+              # Downloaded layers wait in /blobs until unpacked (BUFFER_GB, plus one layer).
+              ephemeral-storage: ${BUFFER_GB}Gi
 EOF
 
 # --- Wait, with a status line ------------------------------------------------------
@@ -357,7 +474,9 @@ while true; do
   if [[ "${_status}" == *Failed* ]]; then
     end_status_line
     echo "[ERROR] The copy failed. Job logs:" >&2
-    oc logs "job/${JOB_NAME}" -n "${NAMESPACE}" --tail=50 2>&1 | grep -v '_KB=' >&2 || true
+    _lastpod="$(oc get pods -n "${NAMESPACE}" -l job-name="${JOB_NAME}" --sort-by=.metadata.creationTimestamp \
+      -o jsonpath='{.items[-1:].metadata.name}' 2>/dev/null || true)"
+    oc logs "${_lastpod:-job/${JOB_NAME}}" -n "${NAMESPACE}" --tail=50 2>&1 | grep -Ev '_KB=|^UNPACKED=' >&2 || true
     oc get events -n "${NAMESPACE}" --field-selector involvedObject.kind=Pod --sort-by=.lastTimestamp 2>/dev/null \
       | grep "${JOB_NAME}" | tail -n 5 >&2 || true
     exit 1
@@ -374,8 +493,10 @@ while true; do
     _logs="$(oc logs "${_pod}" -n "${NAMESPACE}" 2>/dev/null || true)"
     [[ -n "${_total_kb}" ]] || _total_kb="$(sed -n 's/^TOTAL_KB=//p' <<< "${_logs}" | tail -n 1)"
     _copied_kb="$(sed -n 's/^COPIED_KB=//p' <<< "${_logs}" | tail -n 1)"
+    _layers="$(sed -n 's/^\([0-9]*\) layers, .*/\1/p' <<< "${_logs}" | tail -n 1)"
+    _unpacked="$(sed -n 's/^UNPACKED=//p' <<< "${_logs}" | tail -n 1)"
     if [[ "${_total_kb}" == <1-> ]]; then
-      status_line "[INFO] Copying $(progress_bar "${_copied_kb:-0}" "${_total_kb}")  ${_elapsed}"
+      status_line "[INFO] Downloading $(progress_bar "${_copied_kb:-0}" "${_total_kb}")  unpacked ${_unpacked:-0}/${_layers:-?} layers  ${_elapsed}"
     else
       status_line "[INFO] Measuring the stage libraries... ${_elapsed}"
     fi
@@ -399,10 +520,16 @@ while true; do
   sleep 3
 done
 end_status_line
-unset _status _elapsed _pod _node _phase _logs _copied_kb _event _warned
+unset _status _elapsed _pod _node _phase _logs _copied_kb _layers _unpacked _event _warned
 
 unset _total_kb
-oc logs "job/${JOB_NAME}" -n "${NAMESPACE}" --tail=50 | grep -v '_KB=' | sed 's/^/[INFO]   /' || true
+# The Job retries a failed pod once; show the pod that succeeded, not the failed attempt
+# ('oc logs job/...' picks either).
+_okpod="$(oc get pods -n "${NAMESPACE}" -l job-name="${JOB_NAME}" \
+  -o jsonpath='{.items[?(@.status.phase=="Succeeded")].metadata.name}' 2>/dev/null | awk '{ print $1 }')"
+_npods="$(oc get pods -n "${NAMESPACE}" -l job-name="${JOB_NAME}" --no-headers 2>/dev/null | wc -l | tr -d ' ')"
+(( _npods > 1 )) && echo "[WARN] ${_npods} copy pods ran (an earlier attempt failed and was retried); showing the one that succeeded." >&2
+oc logs "${_okpod:-job/${JOB_NAME}}" -n "${NAMESPACE}" --tail=50 | grep -Ev '_KB=|^UNPACKED=' | sed 's/^/[INFO]   /' || true
 oc annotate pvc "${PVC_NAME}" -n "${NAMESPACE}" --overwrite "${READY_ANNOTATION}=${LIBS_IMAGE}" >/dev/null
 
 echo "[INFO] Stage libraries cached in ${NAMESPACE}/${PVC_NAME}."

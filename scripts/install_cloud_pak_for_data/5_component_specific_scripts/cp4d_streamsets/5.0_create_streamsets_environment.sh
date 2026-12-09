@@ -16,8 +16,9 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 # 5.0_create_streamsets_environment.sh
 # -----------------------------------------------------------------------------
 # Creates a StreamSets (Data Collector) environment in a project, or reuses the
-# one that already has this name. The last lines printed are PROJECT_ID=<id>
-# and ENVIRONMENT_ID=<id>, for 5.2_create_streamsets_engine.sh.
+# one that already has this name. The last lines printed are PROJECT_ID=<id>,
+# ENVIRONMENT_ID=<id> and ENGINE_VERSION=<id> (also the image tag), for
+# 5.1_cache_streamsets_stage_libs.sh and 5.2_create_streamsets_engine.sh.
 #
 # A new environment gets every stage library its engine version offers and 4
 # CPUs per engine. An existing environment is left as it is.
@@ -31,7 +32,7 @@ source "${_CP4D_REPO_ROOT}/src/helpers/cpd_api_helpers.sh"
 #
 # Options:
 #   --project <name|id>       project to create the environment in (required)
-#   --engine-version <id>     e.g. JDK17_7.7.0 (default: newest released version)
+#   --engine-version <id>     e.g. 7.9.0 or JDK17_7.8.0 (default: newest released version)
 #   --cpus <n>                CPUs per engine (default: 4)
 #   --description <text>      environment description
 #   --cpd-url / --username / --api-key   as in 5.2_create_streamsets_engine.sh
@@ -129,8 +130,13 @@ for e in json.loads(sys.argv[1]).get("streamsets_environments", []):
 if [[ -n "${EXISTING}" ]]; then
   read -r ENVIRONMENT_ID _ver _cpus _libs <<< "${EXISTING}"
   echo "[INFO] Environment '${ENV_NAME}' already exists (${_ver}, ${_cpus} CPUs, ${_libs} stage libraries), reusing it as is."
+  if [[ "${_libs}" == 0 ]]; then
+    echo "[WARN] '${ENV_NAME}' has no stage libraries selected, so its engines only get the built-in ones." >&2
+    echo "       Add libraries in the UI, or delete the environment and re-run to recreate it with all of them." >&2
+  fi
   echo "PROJECT_ID=${PROJECT_ID}"
   echo "ENVIRONMENT_ID=${ENVIRONMENT_ID}"
+  echo "ENGINE_VERSION=${_ver}"
   exit 0
 fi
 
@@ -145,7 +151,7 @@ usable = [v["engine_version_id"] for v in json.loads(sys.argv[1]).get("streamset
 if want:
     print(want if want in usable else "")
 elif usable:
-    # Newest by the version after the last "_", e.g. JDK17_7.7.0 -> (7, 7, 0).
+    # Newest by the version after the last "_", e.g. JDK17_7.8.0 -> (7, 8, 0), 7.9.0 -> (7, 9, 0).
     print(max(usable, key=lambda i: [int(n) for n in re.findall(r"\d+", i.rsplit("_", 1)[-1])]))
 ' "${API_BODY}" "${ENGINE_VERSION}")"
 if [[ -z "${ENGINE_VERSION}" ]]; then
@@ -183,3 +189,4 @@ echo "[INFO] Environment id : ${ENVIRONMENT_ID}"
 
 echo "PROJECT_ID=${PROJECT_ID}"
 echo "ENVIRONMENT_ID=${ENVIRONMENT_ID}"
+echo "ENGINE_VERSION=${ENGINE_VERSION}"

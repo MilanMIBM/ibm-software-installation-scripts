@@ -4,11 +4,11 @@ Software Hub 5.4 / watsonx.data intelligence 2.4.
 
 ## IBM products and where they run
 
-| Product | Deployment and prerequisites | Integration coverage | Repository support |
-| --- | --- | --- | --- |
-| **IBM Manta Data Lineage** (`datalineage`), including the lineage capability used through watsonx.data intelligence | Software Hub service on OpenShift. | Database, ETL and BI integrations listed in the release-specific lineage-import matrix; OpenLineage ingestion for metadata supplied by compatible producers. | Component selection and shared Software Hub installer. Source-specific capture still needs configuration. |
-| **MANTA Automated Data Lineage for IBM Cloud Pak for Data** (`mantaflow`) | Separate Software Hub/OpenShift service requiring Knowledge Catalog and the appropriate entitlement. | Its own Knowledge Catalog lineage-import connector list. Scanner coverage differs between products. | Component selection and shared Software Hub installer, including handling of Manta credential/key prerequisites. |
-| **IBM Automatic Data Lineage**, standalone distribution | Separate host/VM installation. Published requirements exclude deploying this standalone distribution as containers on OpenShift. | Its own scanner documentation, with technology, version and operation restrictions. | No standalone installation track. |
+| Product                                                                                                             | Deployment and prerequisites                                                                                                     | Integration coverage                                                                                                                                         | Repository support                                                                                               |
+| ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| **IBM Manta Data Lineage** (`datalineage`), including the lineage capability used through watsonx.data intelligence | Software Hub service on OpenShift.                                                                                               | Database, ETL and BI integrations listed in the release-specific lineage-import matrix; OpenLineage ingestion for metadata supplied by compatible producers. | Component selection and shared Software Hub installer. Source-specific capture still needs configuration.        |
+| **MANTA Automated Data Lineage for IBM Cloud Pak for Data** (`mantaflow`)                                           | Separate Software Hub/OpenShift service requiring Knowledge Catalog and the appropriate entitlement.                             | Its own Knowledge Catalog lineage-import connector list. Scanner coverage differs between products.                                                          | Component selection and shared Software Hub installer, including handling of Manta credential/key prerequisites. |
+| **IBM Automatic Data Lineage**, standalone distribution                                                             | Separate host/VM installation. Published requirements exclude deploying this standalone distribution as containers on OpenShift. | Its own scanner documentation, with technology, version and operation restrictions.                                                                          | No standalone installation track.                                                                                |
 
 Sources: [`datalineage` connectors][current-connectors], [`mantaflow` connectors][mantaflow-connectors], [`mantaflow` installation][mantaflow-install], [standalone requirements][standalone-requirements].
 
@@ -22,15 +22,15 @@ IBM's documented `mantaflow` installation requires Knowledge Catalog, release al
 
 ## Settings and imports
 
-| Setting or action | Meaning and limit |
-| --- | --- |
-| Data source definition (DSD) | A stable identity for a source and its endpoints. Matching connections can be associated automatically. Association does not run a lineage scanner. |
-| Platform assets catalog in lineage setup | DSDs are stored in this shared catalog by default. Its presence does not restrict the graph to business assets published in that catalog. |
-| **Import asset metadata** | Creates/updates catalog or project assets. Success does not mean lineage was imported. |
-| **Import lineage metadata** | Populates the lineage repository using a supported scanner or supplied lineage inputs. A connection and DSD alone are insufficient for sources without a configured capture mechanism. |
-| **Lineage for unstructured data** | Applies to Unstructured Data Integration/Curation flows. It does not enable capture for other ingestion flows. |
+| Setting or action                                         | Meaning and limit                                                                                                                                                                         |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Data source definition (DSD)                              | A stable identity for a source and its endpoints. Matching connections can be associated automatically. Association does not run a lineage scanner.                                       |
+| Platform assets catalog in lineage setup                  | DSDs are stored in this shared catalog by default. Its presence does not restrict the graph to business assets published in that catalog.                                                 |
+| **Import asset metadata**                                 | Creates/updates catalog or project assets. Success does not mean lineage was imported.                                                                                                    |
+| **Import lineage metadata**                               | Populates the lineage repository using a supported scanner or supplied lineage inputs. A connection and DSD alone are insufficient for sources without a configured capture mechanism.    |
+| **Lineage for unstructured data**                         | Applies to Unstructured Data Integration/Curation flows. It does not enable capture for other ingestion flows.                                                                            |
 | watsonx.data **Configurations -> IBM Manta Data Lineage** | Connects watsonx.data's lineage producer to the receiving service. The documented integration covers new Spark/Presto jobs after enablement, with CTAS and INSERT INTO SELECT operations. |
-| **Native / external endpoint** | The receiving lineage service. Native uses the co-deployed service; external specifies another endpoint. |
+| **Native / external endpoint**                            | The receiving lineage service. Native uses the co-deployed service; external specifies another endpoint.                                                                                  |
 
 Sources: [DSD identity][dsd-overview], [DSD storage][dsd-create], [asset versus lineage metadata][metadata-import], [unstructured lineage][unstructured-lineage], [watsonx.data integration][watsonx-integration].
 
@@ -42,7 +42,7 @@ File import uses **Import lineage metadata**, an **OpenLineage** data source def
 
 ## StreamSets, Kafka and Iceberg
 
-The following limits apply to an HTTP Client origin in StreamSets Data Collector 7.7.0, Kafka Producer destination and Apache Iceberg Kafka Connect sink.
+The following limits apply to an HTTP Client origin in StreamSets Data Collector 7.9.0, Kafka Producer destination and Apache Iceberg Kafka Connect sink.
 
 The `datalineage` [2.4 lineage-import matrix][current-connectors] does not list dedicated Kafka, StreamSets or Iceberg scanners. The `mantaflow` [Knowledge Catalog import list][mantaflow-connectors] also omits Kafka and StreamSets. Whether the latter exposes additional scanners through another supported interface remains unresolved.
 
@@ -50,7 +50,7 @@ The standalone [Kafka scanner][kafka-scanner] extracts topic/schema metadata fro
 
 The standalone [StreamSets requirements][streamsets-requirements] document:
 
-- Testing against Data Collector **3.10.1**; other versions greater than 3.0.0 are described as untested, including **7.7.0**.
+- Testing against Data Collector **3.10.1**; other versions greater than 3.0.0 are described as untested, including **7.9.0**.
 - **Kafka Producer** as a supported destination, alongside processors such as Expression Evaluator, Field Remover, Stream Selector and Field Pivoter.
 - **HTTP Client as a destination**, not as a listed source. Unlisted stages receive default visualization without data-flow analysis.
 
