@@ -48,8 +48,29 @@ source "${_CP4D_REPO_ROOT}/src/helpers/confluent_helpers.sh"
 # DISRUPTIVE: every broker restarts, and every component is reconfigured. Topic
 # data is preserved.
 #
+# Operator mode (CFK) and the admin / inter-broker password: CFK rolls the
+# brokers one at a time, so a new admin password would leave the cluster split
+# between old and new inter-broker passwords mid-roll. --rotate therefore
+# rotates the client users only there. --rotate-admin rotates the admin
+# password as a planned FULL OUTAGE:
+#   1. new admin password into CONFLUENT_SASL_SECRET (the old one is kept in
+#      memory only, to roll back)
+#   2. re-derive the CFK secrets (confluent-sasl-cfk-server / -client)
+#   3. wait until CFK has rewritten the listener apikeys secrets with it
+#      (force-reconcile after 60s); if it never does, restore the old password
+#      and stop BEFORE anything restarts
+#   4. delete every KRaft controller and every broker pod at once, so no broker
+#      ever runs with a mixed inter-broker password; wait until all are Ready
+#   5. CONFLUENT_OPERATOR_SASL_IMPL=scram: re-register the SCRAM credentials
+#   6. restart every component (Schema Registry, Connect, ksqlDB, REST Proxy,
+#      Control Center) and wait until Ready
+#   7. verify on the internal listener: old password refused, new one accepted
+# then the local client files are rewritten as on every run. Kafka is DOWN for
+# every client from step 4 until the brokers are Ready again.
+#
 # Usage:
-#   ./x.2_confluent_add_sasl.sh [--clients a,b,c] [--rotate] [--disable]
+#   ./x.2_confluent_add_sasl.sh [--clients a,b,c] [--rotate] [--rotate-admin]
+#                               [--disable]
 #                               [--protocol P] [--mechanism M]
 #                               [--internal-mechanisms M[,M]]
 #                               [--external-mechanisms M[,M]] [--rotate-tls]
@@ -57,7 +78,13 @@ source "${_CP4D_REPO_ROOT}/src/helpers/confluent_helpers.sh"
 #
 #   --clients a,b,c          application client names to provision (default:
 #                            from CONFLUENT_SASL_CLIENTS)
-#   --rotate                 regenerate all SASL passwords
+#   --rotate                 regenerate all SASL passwords (operator mode: the
+#                            client passwords only, see above)
+#   --rotate-admin           operator mode: regenerate the admin / inter-broker
+#                            password with a FULL OUTAGE (all brokers and
+#                            controllers restart at once). Needs --yes or an
+#                            interactive confirmation. Combine with --rotate to
+#                            rotate the client passwords in the same outage.
 #   --disable                revert the listeners to PLAINTEXT, keep the credentials
 #   --protocol P             in-cluster protocol: SASL_PLAINTEXT or SASL_SSL
 #   --mechanism M            mechanism the platform uses (inter-broker, components):
@@ -72,11 +99,18 @@ source "${_CP4D_REPO_ROOT}/src/helpers/confluent_helpers.sh"
 # --protocol/--mechanism/--internal-mechanisms/--external-mechanisms are written back to
 # confluent_vars.sh. They have to be: 1.1_confluent_install.sh re-reads that
 # file, and a later run that reverted the mechanism would lock every client out.
+#
+# --rotate-admin timeouts (seconds, environment): CONFLUENT_SASL_APIKEYS_TIMEOUT
+# (CFK rewrites the apikeys secrets, default 300), CONFLUENT_SASL_RESTART_TIMEOUT
+# (pods Ready after the restarts, default 1200).
 # ==============================================================================
 
 ROTATE=false
+ROTATE_ADMIN=false
 DISABLE=false
 ASSUME_YES=true
+# --rotate-admin is a full outage: only an explicit --yes skips its own confirmation (ASSUME_YES defaults to true).
+YES_GIVEN=false
 DRY_RUN=false
 RUN_STATUS=true
 CLIENTS_OVERRIDE=""
@@ -88,6 +122,7 @@ while (( $# > 0 )); do
     case "$1" in
         --clients)   h_need_value "$1" "${2:-}"; CLIENTS_OVERRIDE="$2"; shift 2 ;;
         --rotate)    ROTATE=true; shift ;;
+        --rotate-admin) ROTATE_ADMIN=true; shift ;;
         --disable)   DISABLE=true; shift ;;
         --protocol)  h_need_value "$1" "${2:-}"; _SET[CONFLUENT_SASL_PROTOCOL]="$2"; shift 2 ;;
         --mechanism) h_need_value "$1" "${2:-}"; _SET[CONFLUENT_SASL_MECHANISM]="$2"; shift 2 ;;
@@ -96,16 +131,23 @@ while (( $# > 0 )); do
         --external-mechanisms)
                      h_need_value "$1" "${2:-}"; _SET[CONFLUENT_EXTERNAL_KAFKA_SASL_MECHANISMS]="$2"; shift 2 ;;
         --rotate-tls) ROTATE_TLS=true; shift ;;
-        --yes|-y)    ASSUME_YES=true; shift ;;
+        --yes|-y)    ASSUME_YES=true; YES_GIVEN=true; shift ;;
         --dry-run)   DRY_RUN=true; shift ;;
         --no-status) RUN_STATUS=false; shift ;;
-        -h|--help)   sed -n '16,73p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        # From the title line to the closing rule of the header block.
+        -h|--help)   sed -n '16,/^# =====/p' "$0" | sed '$d' | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "[ERROR] Unknown argument '$1'. Try --help." >&2; exit 1 ;;
     esac
 done
 
-if $DISABLE && { $ROTATE || [[ -n "${CLIENTS_OVERRIDE}" ]]; }; then
-    echo "[ERROR] --disable cannot be combined with --rotate or --clients." >&2
+if $DISABLE && { $ROTATE || $ROTATE_ADMIN || [[ -n "${CLIENTS_OVERRIDE}" ]]; }; then
+    echo "[ERROR] --disable cannot be combined with --rotate, --rotate-admin or --clients." >&2
+    exit 1
+fi
+if $ROTATE_ADMIN && { (( ${#_SET} )) || $ROTATE_TLS; }; then
+    # --rotate-admin restarts the pods with the CRs as they are; it never re-renders them (no 1.1 run).
+    echo "[ERROR] --rotate-admin cannot be combined with --protocol, --mechanism, --internal-mechanisms," >&2
+    echo "[ERROR] --external-mechanisms or --rotate-tls. Change those in a separate run first." >&2
     exit 1
 fi
 
@@ -141,6 +183,9 @@ if cf_is_operator_mode; then
         fi
     fi
     export CONFLUENT_SASL_MECHANISM CONFLUENT_INTERNAL_KAFKA_SASL_MECHANISMS CONFLUENT_EXTERNAL_KAFKA_SASL_MECHANISMS
+elif $ROTATE_ADMIN; then
+    echo "[ERROR] --rotate-admin is for operator mode (CFK). In scripts mode --rotate already rotates the admin password." >&2
+    exit 1
 fi
 source "${SCRIPT_DIR}/../confluent_kafka_security.sh"
 if ! $DISABLE; then
@@ -185,7 +230,7 @@ fi
 
 _client_list="${CONFLUENT_SASL_CLIENTS//,/ }"
 
-if $ROTATE && cf_is_operator_mode; then
+if $ROTATE && ! $ROTATE_ADMIN && cf_is_operator_mode; then
     # Operator mode: CFK rolls the brokers one at a time, so a new admin (inter-broker) password would leave
     # the cluster split between old and new passwords mid-roll. --rotate rotates the client users only.
     if [[ -z "${_client_list//[[:space:]]/}" ]]; then
@@ -195,7 +240,28 @@ if $ROTATE && cf_is_operator_mode; then
     fi
     echo "[INFO] Operator mode: --rotate regenerates the client passwords only (${_client_list})."
     echo "[WARN] The admin / inter-broker password ('${CONFLUENT_SASL_ADMIN_USER}') is NOT rotated: the rolling restart"
-    echo "[WARN] would run brokers with mixed inter-broker passwords. Rotating it needs a planned full restart (not automated)."
+    echo "[WARN] would run brokers with mixed inter-broker passwords. Rotate it with --rotate-admin, a planned full"
+    echo "[WARN] outage (every broker and controller restarts at once)."
+fi
+
+if $ROTATE_ADMIN; then
+    # Needs a cluster that already authenticates with the admin password (contract: SASL on the Kafka CR).
+    if [[ "${_live_proto}" != SASL_* ]]; then
+        echo "[ERROR] --rotate-admin needs SASL enabled on the Kafka CR (now: ${_state}). Enable it first (no --rotate-admin)." >&2
+        exit 1
+    fi
+    if [[ -z "$(oc get secret "${CONFLUENT_SASL_SECRET}" -n "${NS}" \
+            -o jsonpath="{.data.${CONFLUENT_SASL_ADMIN_USER}}" 2>/dev/null || true)" ]]; then
+        echo "[ERROR] Secret '${CONFLUENT_SASL_SECRET}' has no entry for '${CONFLUENT_SASL_ADMIN_USER}'; nothing to rotate." >&2
+        exit 1
+    fi
+    echo "[INFO] Operator mode: --rotate-admin regenerates the admin / inter-broker password ('${CONFLUENT_SASL_ADMIN_USER}')"
+    if $ROTATE; then
+        echo "[INFO] and, with --rotate, the client passwords (${_client_list})."
+    else
+        echo "[INFO] only; client passwords are kept (add --rotate to rotate them in the same outage)."
+    fi
+    echo "[WARN] FULL OUTAGE: every KRaft controller and every broker restarts at once, then every component."
 fi
 
 echo "=============================================================================="
@@ -211,14 +277,39 @@ else
     echo "  admin   : ${CONFLUENT_SASL_ADMIN_USER} (used by the platform components)"
     echo "  clients : ${_client_list}"
 fi
-echo "  restarts: all ${CONFLUENT_BROKER_REPLICAS:-?} brokers and every component (topic data is kept)"
+if $ROTATE_ADMIN; then
+    echo "  restarts: FULL OUTAGE - all KRaft controllers and all brokers at once, then every component"
+    echo "            (topic data is kept; no 1.1 run, the CRs are not changed)"
+else
+    echo "  restarts: all ${CONFLUENT_BROKER_REPLICAS:-?} brokers and every component (topic data is kept)"
+fi
 echo ""
 
 if $DRY_RUN; then
+    if $ROTATE_ADMIN; then
+        echo "[INFO] --rotate-admin would:"
+        echo "  1. write a new '${CONFLUENT_SASL_ADMIN_USER}' password$($ROTATE && echo ' and new client passwords') into secret '${CONFLUENT_SASL_SECRET}'"
+        echo "  2. re-derive ${CFO_SASL_SERVER_SECRET:-confluent-sasl-cfk-server} / ${CFO_SASL_CLIENT_SECRET:-confluent-sasl-cfk-client}"
+        echo "  3. wait for the listener apikeys secrets to carry it (force-reconcile after 60s; roll back if never)"
+        echo "  4. delete every ${CF_KRAFT_CR:-kraftcontroller} and ${CF_KAFKA_CR:-kafka} pod at once and wait until Ready"
+        [[ "$(cfo_sasl_impl)" == scram ]] && echo "  5. re-register the SCRAM credentials"
+        echo "  6. restart the component pods and wait until Ready"
+        echo "  7. verify on the internal listener: old password refused, new one accepted"
+    fi
     echo "[INFO] --dry-run: no changes made."
     exit 0
 fi
 
+if $ROTATE_ADMIN && ! $YES_GIVEN; then
+    if [[ ! -t 0 ]]; then
+        echo "[ERROR] --rotate-admin causes a full Kafka outage; pass --yes to run it without a terminal." >&2
+        exit 1
+    fi
+    echo "--rotate-admin is a FULL OUTAGE: every KRaft controller and every broker in '${NS}' is deleted at once."
+    echo "Kafka is unavailable to every client until the brokers are Ready again, then every component restarts."
+    h_confirm "Take Kafka down and rotate the '${CONFLUENT_SASL_ADMIN_USER}' password?" || { echo "[INFO] Aborted."; exit 0; }
+    echo ""
+fi
 
 if ! $ASSUME_YES; then
     if $DISABLE; then
@@ -254,18 +345,30 @@ else
         -o jsonpath="{.data.${CONFLUENT_SASL_ADMIN_USER}}" 2>/dev/null | base64 --decode 2>/dev/null || true)"
 
     # Reuse stored passwords unless rotating, so existing clients keep working.
-    typeset -A _pw
+    # _old_pw keeps the stored values in memory only, so --rotate-admin can put them back.
+    typeset -A _pw _old_pw
     for _u in "${CONFLUENT_SASL_ADMIN_USER}" ${=_client_list}; do
         _existing="$(oc get secret "${CONFLUENT_SASL_SECRET}" -n "${NS}" \
             -o jsonpath="{.data.${_u}}" 2>/dev/null | base64 --decode 2>/dev/null || true)"
-        if [[ -n "${_existing}" ]] && { ! $ROTATE \
-            || { cf_is_operator_mode && [[ "${_u}" == "${CONFLUENT_SASL_ADMIN_USER}" ]]; }; }; then
-            # (operator mode: --rotate never touches the admin / inter-broker password, see above)
+        [[ -n "${_existing}" ]] && _old_pw[$_u]="${_existing}"
+        _regen=${ROTATE}
+        if [[ "${_u}" == "${CONFLUENT_SASL_ADMIN_USER}" ]] && cf_is_operator_mode; then
+            # Operator mode: only --rotate-admin (full outage) touches the admin / inter-broker password, see above.
+            _regen=${ROTATE_ADMIN}
+        fi
+        if [[ -n "${_existing}" ]] && ! ${_regen}; then
             _pw[$_u]="${_existing}"
         else
             _pw[$_u]="$(gen_pw)"
         fi
     done
+    unset _existing _regen
+    if $ROTATE_ADMIN; then
+        # Step 7 proves the old password is refused, so the new one must differ.
+        while [[ "${_pw[${CONFLUENT_SASL_ADMIN_USER}]}" == "${_old_pw[${CONFLUENT_SASL_ADMIN_USER}]:-}" ]]; do
+            _pw[${CONFLUENT_SASL_ADMIN_USER}]="$(gen_pw)"
+        done
+    fi
 
     _args=()
     for _u in "${(@k)_pw}"; do _args+=(--from-literal="${_u}=${_pw[$_u]}"); done

@@ -264,3 +264,35 @@ cf_persist_var() {
     fi
     print -r -- "[INFO] ${name}=${value} saved to ${file##*/}."
 }
+
+# cf_kafka_ca <namespace> <external|internal> - the Kafka CA certificate of the
+# Confluent project, as x.5_confluent_add_cert_to_vault.sh and
+# x.5_confluent_add_cert_to_platform_trust.sh publish it. Only the CA
+# certificate is read, never a private key. No subshell, so both results stick:
+#   REPLY         the PEM, empty when the cluster has no such CA
+#   CF_CA_SECRET  the secret it was read from (or would be)
+# external: ca.crt of CONFLUENT_EXTERNAL_TLS_SECRET (x.4_confluent_add_external_access.sh).
+# internal: ca.crt of CONFLUENT_INTERNAL_TLS_SECRET (CONFLUENT_SASL_PROTOCOL=SASL_SSL);
+#   in operator mode with CONFLUENT_OPERATOR_TLS_SOURCE=cfk, tls.crt of
+#   CFO_CA_PAIR_SECRET, the CA CFK signs with (cf_ca_pem).
+cf_kafka_ca() {   # <namespace> <external|internal>
+    local ns="$1" kind="$2" pem=""
+    typeset -g CF_CA_SECRET
+    if [[ "${kind}" == external ]]; then
+        CF_CA_SECRET="${CONFLUENT_EXTERNAL_TLS_SECRET:-confluent-kafka-tls}"
+    else
+        CF_CA_SECRET="${CONFLUENT_INTERNAL_TLS_SECRET:-confluent-kafka-internal-tls}"
+    fi
+    if cf_is_operator_mode; then
+        (( ${+functions[cf_ca_pem]} )) || source "${_CF_HELPERS_DIR}/confluent_operator_helpers.sh"
+        if [[ "${kind}" == internal && "$(cfo_tls_source)" == cfk ]]; then
+            CF_CA_SECRET="${CFO_CA_PAIR_SECRET}"
+        fi
+        pem="$(cf_ca_pem "${ns}" "${kind}")"
+    else
+        pem="$(oc get secret "${CF_CA_SECRET}" -n "${ns}" -o jsonpath='{.data.ca\.crt}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+    fi
+    [[ "${pem}" == *"-----BEGIN CERTIFICATE-----"* ]] || pem=""
+    REPLY="${pem}"
+    return 0
+}
