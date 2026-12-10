@@ -700,7 +700,7 @@ Defaults and why:
 - **Hub `auto`**: a local Hub, or a remote one when its URL and access key are set; `local` ignores remote settings.
 - **Optimize off** by default. When selected, it runs in its own namespace (`turbonomic`) on the Concert cluster. It needs the cluster to pull from `icr.io/cpopen` (no mirrored/air-gapped mode yet), a Turbonomic license from Passport Advantage (`CONCERT_OPTIMIZE_LICENSE_FILE`), and IBM's minimum of 4 vCPU / 32 GB on top of Concert. Concert Observe (Instana) is not covered: it installs with `stanctl` onto its own Linux hosts.
 
-`x_clean_or_debug_concert/` has status/debug helpers (`x_fetch_installer_logs.sh`, `x_runner_shell.sh`, `x_concert_mustgather.sh`, `x_delete_stuck_pods_concert.sh`, `x_restart_concert_components.sh`) and teardown (`x_uninstall_concert.sh`, `x_uninstall_optimize.sh` - keeps Turbonomic's volumes unless `--delete-namespace`, `x_uninstall_datastores.sh` - destroys all data).
+`x_clean_or_debug_concert/` has status/debug helpers (`x_fetch_installer_logs.sh`, `x_runner_shell.sh`, `x_concert_mustgather.sh`, `x_delete_stuck_pods_concert.sh`, `x_restart_concert_components.sh`), `x_fix_workflows_integration_build.sh` (Workflows flows failing with `Cannot load module "<Integration>/..."`: repairs a stale integration build and workers with empty modules, then guards it with a worker startupProbe and a CronJob in `cpd-cluster-fixes`; step 3 runs it when Workflows is selected) and teardown (`x_uninstall_concert.sh`, `x_uninstall_optimize.sh` - keeps Turbonomic's volumes unless `--delete-namespace`, `x_uninstall_datastores.sh` - destroys all data).
 
 ---
 
