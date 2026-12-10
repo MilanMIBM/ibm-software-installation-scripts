@@ -401,6 +401,245 @@ else
 fi
 
 # ------------------------------------------------------------------------------
+# --rotate-admin (operator mode): admin / inter-broker password, full outage
+# ------------------------------------------------------------------------------
+# Replaces the 1.1 run of step 2: the CRs stay as they are, only the secrets
+# change, and every broker restarts at once instead of CFK's one-by-one roll.
+: "${CONFLUENT_SASL_APIKEYS_TIMEOUT:=300}"
+: "${CONFLUENT_SASL_RESTART_TIMEOUT:=1200}"
+[[ "${CONFLUENT_SASL_APIKEYS_TIMEOUT}" == <-> ]] || CONFLUENT_SASL_APIKEYS_TIMEOUT=300
+[[ "${CONFLUENT_SASL_RESTART_TIMEOUT}" == <-> ]] || CONFLUENT_SASL_RESTART_TIMEOUT=1200
+_RA_CHECK_FILE=/tmp/.kafka-rotate-check.properties
+
+# _ra_restore_old - the stored passwords back into CONFLUENT_SASL_SECRET (users
+# that had none keep the new one) and the CFK secrets re-derived from them.
+_ra_restore_old() {
+    local u
+    local -a args=()
+    for u in "${(@k)_pw}"; do args+=(--from-literal="${u}=${_old_pw[$u]:-${_pw[$u]}}"); done
+    oc create secret generic "${CONFLUENT_SASL_SECRET}" "${args[@]}" \
+        -n "${NS}" --dry-run=client -o yaml | oc apply -f - >/dev/null || return 1
+    cfo_derive_sasl_secrets "${NS}"
+}
+
+# _ra_apikeys_secrets - the listener secrets CFK generates from the PLAIN user
+# list: internal + replication on the Kafka CR, external when that listener
+# exists, replication on the KRaftController CR. Missing ones are skipped.
+_ra_apikeys_secrets() {
+    local s
+    local -a want=("${CF_KAFKA_CR}-internal-listener-apikeys" "${CF_KAFKA_CR}-replication-listener-apikeys")
+    [[ -n "$(oc get kafkas.platform.confluent.io "${CF_KAFKA_CR}" -n "${NS}" \
+        -o jsonpath='{.spec.listeners.external}' 2>/dev/null || true)" ]] \
+        && want+=("${CF_KAFKA_CR}-external-listener-apikeys")
+    want+=("${CF_KRAFT_CR}-replication-listener-apikeys")
+    for s in "${want[@]}"; do
+        if oc get secret "${s}" -n "${NS}" -o name >/dev/null 2>&1; then
+            print -r -- "${s}"
+        else
+            echo "[WARN] Secret ${s} not found; not waiting for it." >&2
+        fi
+    done
+}
+
+# _ra_wait_apikeys <new admin password> - until every apikeys.json holds it.
+# The comparison runs in this shell; the password is never printed or passed
+# as an argument. After 60s the Kafka and KRaftController CRs get
+# platform.confluent.io/force-reconcile=true once.
+_ra_wait_apikeys() {
+    local want="$1" t="${CONFLUENT_SASL_APIKEYS_TIMEOUT}" e=0 s body ok forced=false
+    local -a secrets pending
+    secrets=(${(f)"$(_ra_apikeys_secrets)"})
+    if (( ${#secrets} == 0 )); then
+        echo "[ERROR] None of the CFK listener apikeys secrets exist in '${NS}'; cannot tell when CFK picked up the password." >&2
+        return 1
+    fi
+    while true; do
+        ok=0 pending=()
+        for s in "${secrets[@]}"; do
+            body="$(oc get secret "${s}" -n "${NS}" -o jsonpath='{.data.apikeys\.json}' 2>/dev/null | base64 --decode 2>/dev/null || true)"
+            if [[ -n "${body}" && "${body}" == *"${want}"* ]]; then
+                ok=$(( ok + 1 ))
+            else
+                pending+=("${s}")
+            fi
+        done
+        echo "  [${ok}/${#secrets}] apikeys secrets carry the new password ($(( ok * 100 / ${#secrets} ))%) [${e}s/${t}s]"
+        (( ok == ${#secrets} )) && return 0
+        if ! ${forced} && (( e >= 60 )); then
+            echo "[INFO] Still old after 60s (${pending[*]}); setting platform.confluent.io/force-reconcile=true on"
+            echo "[INFO] Kafka/${CF_KAFKA_CR} and KRaftController/${CF_KRAFT_CR}."
+            oc annotate kafkas.platform.confluent.io "${CF_KAFKA_CR}" -n "${NS}" \
+                platform.confluent.io/force-reconcile=true --overwrite >/dev/null 2>&1 || true
+            oc annotate kraftcontrollers.platform.confluent.io "${CF_KRAFT_CR}" -n "${NS}" \
+                platform.confluent.io/force-reconcile=true --overwrite >/dev/null 2>&1 || true
+            forced=true
+        fi
+        if (( e >= t )); then
+            echo "[ERROR] CFK did not rewrite ${pending[*]} within ${t}s (CONFLUENT_SASL_APIKEYS_TIMEOUT)." >&2
+            return 1
+        fi
+        sleep "${CFO_POLL_INTERVAL}"
+        e=$(( e + CFO_POLL_INTERVAL ))
+    done
+}
+
+# _ra_pods <Kind> <cr> - pod names of a CFK CR: <cr>-0 .. <cr>-(spec.replicas-1),
+# CFK's StatefulSet naming. Nothing when the CR does not exist.
+_ra_pods() {
+    local r i
+    r="$(oc get "$(cfo_resource "$1")" "$2" -n "${NS}" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
+    [[ "${r}" == <-> ]] || return 0
+    for (( i = 0; i < r; i++ )); do print -r -- "$2-${i}"; done
+}
+
+# _ra_restart_pods <label> <pod>... - deletes the pods at once (--wait=false) and
+# waits until each is back as a NEW pod (other uid, not terminating) that is
+# Ready. Not `oc wait --for=condition=Ready pod/<name>`: a StatefulSet pod comes
+# back under the same name, and the terminating old pod may still report Ready.
+_ra_restart_pods() {
+    local label="$1"; shift
+    local -a pods=("$@") waiting f
+    local -A uid
+    local p raw ok n=$# e=0 t="${CONFLUENT_SASL_RESTART_TIMEOUT}"
+    for p in "${pods[@]}"; do
+        uid[$p]="$(oc get pod "${p}" -n "${NS}" -o jsonpath='{.metadata.uid}' 2>/dev/null || true)"
+    done
+    echo "[INFO] Deleting the ${label} pods at once: ${pods[*]}"
+    oc delete pod "${pods[@]}" -n "${NS}" --wait=false --ignore-not-found >/dev/null || return 1
+    while true; do
+        ok=0 waiting=()
+        for p in "${pods[@]}"; do
+            raw="$(oc get pod "${p}" -n "${NS}" \
+                -o jsonpath='{.metadata.uid}|{.metadata.deletionTimestamp}|{.status.conditions[?(@.type=="Ready")].status}' \
+                2>/dev/null || true)"
+            f=("${(@s:|:)raw}")
+            if [[ -n "${f[1]:-}" && "${f[1]}" != "${uid[$p]}" && -z "${f[2]:-}" && "${f[3]:-}" == True ]]; then
+                ok=$(( ok + 1 ))
+            else
+                waiting+=("${p}")
+            fi
+        done
+        echo "  [${ok}/${n}] ${label} pods Ready ($(( ok * 100 / n ))%) [${e}s/${t}s]${waiting:+ waiting: ${waiting[*]}}"
+        (( ok == n )) && return 0
+        if (( e >= t )); then
+            echo "[ERROR] Not Ready after ${t}s (CONFLUENT_SASL_RESTART_TIMEOUT): ${waiting[*]}" >&2
+            oc get pod "${waiting[@]}" -n "${NS}" >&2 2>/dev/null || true
+            return 1
+        fi
+        sleep "${CFO_POLL_INTERVAL}"
+        e=$(( e + CFO_POLL_INTERVAL ))
+    done
+}
+
+# _ra_login <password> - kafka-topics --list as the admin over SASL/PLAIN on the
+# internal listener (localhost:9071 in <kafka>-0). The properties reach the pod
+# over stdin into a mode-600 file, removed afterwards. 0 accepted, 1 refused,
+# 2 could not test.
+_ra_login() {
+    local pod="${CF_KAFKA_CR}-0" proto mech truststore="" rc=0
+    read -r proto mech <<< "$(kafka_pod_internal_security_cfk "${NS}")"
+    [[ "${proto}" == SASL_SSL ]] && truststore=/mnt/sslcerts/cacerts.pem
+    { kafka_client_properties "${proto}" PLAIN "${CONFLUENT_SASL_ADMIN_USER}" "$1" "${truststore}"
+      print -r -- "default.api.timeout.ms=30000"
+      print -r -- "request.timeout.ms=20000"; } \
+        | oc exec -i "${pod}" -c kafka -n "${NS}" -- sh -c "umask 077; cat > ${_RA_CHECK_FILE}" >/dev/null 2>&1 \
+        || return 2
+    oc exec "${pod}" -c kafka -n "${NS}" -- kafka-topics --bootstrap-server localhost:9071 \
+        --command-config "${_RA_CHECK_FILE}" --list >/dev/null 2>&1 || rc=1
+    oc exec "${pod}" -c kafka -n "${NS}" -- rm -f "${_RA_CHECK_FILE}" >/dev/null 2>&1 || true
+    return ${rc}
+}
+
+rotate_admin_full_restart() {
+    local admin="${CONFLUENT_SASL_ADMIN_USER}" cr kind name rc
+    local -a brokers controllers comps comp_crs pairs _p
+    local -a components=("SchemaRegistry/${CF_SR_CR}" "Connect/${CF_CONNECT_CR}" "KsqlDB/${CF_KSQLDB_CR}"
+                         "KafkaRestProxy/${CF_KRP_CR}" "ControlCenter/${CF_C3_CR}")
+
+    controllers=(${(f)"$(_ra_pods KRaftController "${CF_KRAFT_CR}")"})
+    brokers=(${(f)"$(_ra_pods Kafka "${CF_KAFKA_CR}")"})
+    if (( ${#brokers} == 0 || ${#controllers} == 0 )); then
+        echo "[ERROR] Could not read the replicas of Kafka/${CF_KAFKA_CR} or KRaftController/${CF_KRAFT_CR}." >&2
+        echo "[INFO] Restoring the old password (nothing was restarted)..."
+        _ra_restore_old || echo "[ERROR] Restoring failed: secret '${CONFLUENT_SASL_SECRET}' holds the NEW admin password." >&2
+        exit 1
+    fi
+
+    echo "[INFO] (1/6) Re-deriving the CFK SASL secrets..."
+    if ! cfo_derive_sasl_secrets "${NS}"; then
+        echo "[INFO] Restoring the old password (nothing was restarted)..."
+        _ra_restore_old || echo "[ERROR] Restoring failed: secret '${CONFLUENT_SASL_SECRET}' holds the NEW admin password." >&2
+        exit 1
+    fi
+
+    echo "[INFO] (2/6) Waiting for CFK to rewrite the listener apikeys secrets..."
+    if ! _ra_wait_apikeys "${_pw[$admin]}"; then
+        echo "[ERROR] Aborting BEFORE any restart; restoring the old admin password." >&2
+        if _ra_restore_old; then
+            echo "[INFO] Old password restored and the CFK secrets re-derived; the cluster is unchanged."
+        else
+            echo "[ERROR] Restoring failed: secret '${CONFLUENT_SASL_SECRET}' holds the NEW admin password. Fix the" >&2
+            echo "[ERROR] secret before any broker restarts, or brokers will start with mixed passwords." >&2
+        fi
+        exit 1
+    fi
+
+    # From here on Kafka is down; a failure leaves the NEW password in every secret (no rollback).
+    echo "[INFO] (3/6) Restarting every KRaft controller and broker at once - Kafka is DOWN until they are Ready."
+    if ! _ra_restart_pods "KRaft controller and broker" "${controllers[@]}" "${brokers[@]}"; then
+        echo "[ERROR] The secrets hold the NEW admin password; brokers that come up use it. Check the pods" >&2
+        echo "[ERROR] (oc get pods -n ${NS}) and CFK's logs; do not restore the old password now." >&2
+        exit 1
+    fi
+    # CFK starts its own roll after the secret change; wait until it is over and both CRs are ready.
+    cfo_wait_roll "${NS}" "KRaftController/${CF_KRAFT_CR}" "${CONFLUENT_SASL_RESTART_TIMEOUT}" || exit 1
+    cfo_wait_roll "${NS}" "Kafka/${CF_KAFKA_CR}" "${CONFLUENT_SASL_RESTART_TIMEOUT}" || exit 1
+
+    if [[ "$(cfo_sasl_impl)" == scram ]]; then
+        echo "[INFO] (4/6) Re-registering the SCRAM credentials (CONFLUENT_OPERATOR_SASL_IMPL=scram)..."
+        pairs=()
+        for name in "${(@k)_pw}"; do pairs+=("${name}=${_pw[$name]}"); done
+        if ! kafka_register_scram_users_cfk "${NS}" "${_pw[$admin]}" "${pairs[@]}"; then
+            echo "[ERROR] Registering the SCRAM users failed; PLAIN clients work with the new password." >&2
+            echo "[ERROR] Re-run with --clients ... (no --rotate*) to register them again." >&2
+            exit 1
+        fi
+    else
+        echo "[INFO] (4/6) CONFLUENT_OPERATOR_SASL_IMPL=$(cfo_sasl_impl): no SCRAM credentials to register."
+    fi
+
+    comps=() comp_crs=()
+    for cr in "${components[@]}"; do
+        kind="${cr%%/*}" name="${cr#*/}"
+        _p=(${(f)"$(_ra_pods "${kind}" "${name}")"})
+        (( ${#_p} )) || continue
+        comps+=("${_p[@]}") comp_crs+=("${cr}")
+    done
+    if (( ${#comps} )); then
+        echo "[INFO] (5/6) Restarting the components (${(j:, :)comp_crs})..."
+        _ra_restart_pods "component" "${comps[@]}" || exit 1
+        cfo_wait_crs "${NS}" "${CONFLUENT_SASL_RESTART_TIMEOUT}" "${comp_crs[@]}" || exit 1
+    else
+        echo "[INFO] (5/6) No component CRs found; nothing to restart."
+    fi
+
+    echo "[INFO] (6/6) Verifying on the internal listener (${CF_KAFKA_CR}-0, localhost:9071, SASL/PLAIN)..."
+    rc=0; _ra_login "${_old_pw[$admin]}" || rc=$?
+    case ${rc} in
+        0) echo "[ERROR] The OLD admin password is still accepted." >&2; exit 1 ;;
+        1) echo "[INFO]   old password refused" ;;
+        *) echo "[WARN]   could not test the old password (oc exec into ${CF_KAFKA_CR}-0 failed)." ;;
+    esac
+    rc=0; _ra_login "${_pw[$admin]}" || rc=$?
+    if (( rc != 0 )); then
+        echo "[ERROR] The NEW admin password is not accepted (check ${CF_KAFKA_CR}-0 logs)." >&2
+        exit 1
+    fi
+    echo "[INFO]   new password accepted"
+    echo "[INFO] Admin password '${admin}' rotated."
+}
+
+# ------------------------------------------------------------------------------
 # Step 2 - reconfigure and restart the platform
 # ------------------------------------------------------------------------------
 echo ""
@@ -408,9 +647,13 @@ echo "--------------------------------------------------------------------------
 echo " Step 2/3: reconfigure brokers and components"
 echo "------------------------------------------------------------------------------"
 
-"${INSTALL}"
+if $ROTATE_ADMIN; then
+    rotate_admin_full_restart
+else
+    "${INSTALL}"
+fi
 
-if cf_is_operator_mode && ! $DISABLE && [[ "$(cfo_sasl_impl)" == scram ]]; then
+if ! $ROTATE_ADMIN && cf_is_operator_mode && ! $DISABLE && [[ "$(cfo_sasl_impl)" == scram ]]; then
     # CONFLUENT_OPERATOR_SASL_IMPL=scram: SCRAM credentials live in Kafka; register them over the internal
     # listener with the (new) admin password now that the brokers run with the re-derived PLAIN secrets.
     if (( ! ${+functions[kafka_register_scram_users_cfk]} )); then
@@ -477,6 +720,18 @@ elif cf_is_operator_mode; then
     echo "  Read a client's password with:"
     echo "    oc get secret ${CONFLUENT_SASL_SECRET} -n ${NS} -o jsonpath='{.data.<client>}' | base64 --decode"
     echo ""
+    # --rotate-admin skips 1.1, which otherwise rewrites the external client files (x.4 --client-config-only);
+    # they hold the first client's password, which --rotate / --clients may have changed.
+    if $ROTATE_ADMIN && [[ -n "$(oc get kafkas.platform.confluent.io "${CF_KAFKA_CR}" -n "${NS}" \
+            -o jsonpath='{.spec.listeners.external}' 2>/dev/null || true)" ]]; then
+        _ext_script="${SCRIPT_DIR}/x.4_confluent_add_external_access.sh"
+        if [[ -f "${_ext_script}" ]]; then
+            echo "[INFO] Rewriting the external client files (${_ext_script##*/} --client-config-only)..."
+            zsh "${_ext_script}" --client-config-only \
+                || echo "[WARN] Could not write the external client files; re-run ${_ext_script##*/} --client-config-only." >&2
+        fi
+        unset _ext_script
+    fi
     # The details file (1.3) carries the client security settings the other tools read.
     _details="${SCRIPT_DIR}/../1.3_confluent_get_instance_details.sh"
     if [[ -f "${_details}" ]]; then
