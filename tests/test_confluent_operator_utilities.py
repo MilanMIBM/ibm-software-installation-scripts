@@ -453,6 +453,146 @@ def test_x2_sasl_rotate_in_operator_mode_without_clients_refuses(run):
     assert "no client users are configured" in r.stderr and r.writes == []
 
 
+# x.2_confluent_add_sasl.sh --rotate-admin: operator-mode full-outage admin rotation (2026-12-10)
+SASL_ON = [{"tool": "oc", "match": rf"^get kafkas\.platform\.confluent\.io kafka -n {NS} -o jsonpath=\{{\.spec\.listeners\.internal",
+            "stdout": "plain|false|"},
+           {"tool": "oc", "match": rf"^get secret confluent-sasl -n {NS} -o jsonpath=\{{\.data\.confluent-admin\}}",
+            "stdout": "b2xkLXB3"}]
+
+
+def test_x2_sasl_rotate_admin_dry_run_lists_the_outage_steps(run):
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin --dry-run", responses=_platform_responses(SASL_ON))
+    assert r.returncode == 0, r.out
+    assert "FULL OUTAGE" in r.stdout and "--rotate-admin would:" in r.stdout, r.out
+    assert "is NOT rotated" not in r.stdout and r.writes == []
+
+
+def test_x2_sasl_rotate_admin_refuses_without_sasl(run):
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin --dry-run", responses=_platform_responses())
+    assert r.returncode == 1, r.out
+    assert "--rotate-admin needs SASL enabled" in r.stderr and r.writes == []
+
+
+@pytest.mark.parametrize("extra", ["--disable", "--rotate-tls", "--protocol SASL_SSL"])
+def test_x2_sasl_rotate_admin_conflicting_flags(run, extra):
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin {extra} --dry-run", responses=_platform_responses(SASL_ON))
+    assert r.returncode == 1 and r.writes == [], r.out
+    assert "--rotate-admin" in r.stderr, r.out
+
+
+def test_x2_sasl_rotate_admin_without_yes_and_without_a_terminal_refuses(run):
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin < /dev/null", responses=_platform_responses(SASL_ON))
+    assert r.returncode == 1, r.out
+    assert "pass --yes" in r.stderr and r.writes == []
+
+
+def test_x2_sasl_rotate_admin_rolls_back_before_any_restart_when_cfk_never_updates_apikeys(run):
+    import base64
+    old_keys = base64.b64encode(b'{"confluent-admin": "old-pw"}').decode()
+    responses = _platform_responses([
+        *SASL_ON,
+        {"tool": "oc", "match": rf"^get kraftcontrollers\.platform\.confluent\.io kraftcontroller -n {NS} -o jsonpath=\{{\.spec\.replicas",
+         "stdout": "3"},
+        {"tool": "oc", "match": rf"^get kafkas\.platform\.confluent\.io kafka -n {NS} -o jsonpath=\{{\.spec\.replicas", "stdout": "3"},
+        {"tool": "oc", "match": rf"^get secret confluent-sasl -n {NS} -o go-template", "stdout": "confluent-admin=b2xkLXB3\n"},
+        {"tool": "oc", "match": rf"^get secret kafka-internal-listener-apikeys -n {NS} -o name",
+         "stdout": "secret/kafka-internal-listener-apikeys\n"},
+        {"tool": "oc", "match": rf"^get secret kafka-internal-listener-apikeys -n {NS} -o jsonpath", "stdout": old_keys}])
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin --yes --no-status", responses=responses,
+            env={"CONFLUENT_SASL_APIKEYS_TIMEOUT": "70"})
+    assert r.returncode == 1, r.out
+    assert "Aborting BEFORE any restart" in r.stderr, r.out
+    assert any(c.startswith("oc annotate kafkas.platform.confluent.io kafka") and "force-reconcile=true" in c
+               for c in r.calls), r.calls
+    assert not any(c.startswith("oc delete pod") for c in r.calls), r.calls
+    # the new password went in once, the old one back once (restore), each followed by a re-derive
+    assert sum(c.startswith("oc create secret generic confluent-sasl ") for c in r.calls) == 2, r.calls
+    assert "old-pw" not in r.stdout and "old-pw" not in r.stderr
+
+
+# A stateful oc for the --rotate-admin success path: the SASL secret, the apikeys secrets CFK derives from it, pods
+# that come back with a new uid after a delete, and a kafka-topics login that checks the password in the pod file.
+ROTATE_ADMIN_OC = r"""#!/usr/bin/env python3
+import base64, json, os, re, sys
+argv = sys.argv[1:]
+j = " ".join(argv)
+st_path = os.environ["RA_STATE"]
+st = json.load(open(st_path)) if os.path.exists(st_path) else {"sasl": {"confluent-admin": "old-pw"}, "deleted": []}
+def save():
+    json.dump(st, open(st_path, "w"))
+def out(text, rc=0):
+    sys.stdout.write(text); save(); sys.exit(rc)
+with open(os.environ["FAKE_LOG"], "a") as fh:
+    fh.write("oc " + j + "\n")
+if j.startswith("create secret generic confluent-sasl "):
+    st["sasl"] = dict(a.split("=", 1)[1].split("=", 1) for a in argv if a.startswith("--from-literal="))
+    out("")
+m = re.match(r"get secret confluent-sasl -n \S+ -o jsonpath=\{\.data\.([^}]+)\}", j)
+if m:
+    v = st["sasl"].get(m.group(1))
+    out(base64.b64encode(v.encode()).decode() if v else "", 0 if v else 1)
+if j.startswith("get secret confluent-sasl ") and "go-template" in j:
+    out("".join(f"{u}={base64.b64encode(p.encode()).decode()}\n" for u, p in st["sasl"].items()))
+if re.match(r"get secret \S+-listener-apikeys -n \S+ -o name", j):
+    out("secret/x\n")
+if re.match(r"get secret \S+-listener-apikeys -n \S+ -o jsonpath", j):
+    out(base64.b64encode(json.dumps(st["sasl"]).encode()).decode())
+m = re.match(r"get (kafkas|kraftcontrollers|schemaregistries|connects)\.platform\.confluent\.io \S+ -n \S+ -o jsonpath=\{\.spec\.replicas\}", j)
+if m:
+    out({"kafkas": "3", "kraftcontrollers": "3"}.get(m.group(1), "1"))
+if "{.metadata.generation}" in j:
+    out("1|1|False")
+if "{.status.phase}" in j:
+    out("RUNNING|1|1|1")
+m = re.match(r"get pod (\S+) -n \S+ -o jsonpath=\{\.metadata\.uid\}(.*)", j)
+if m:
+    uid = ("new-" if m.group(1) in st["deleted"] else "old-") + m.group(1)
+    out(uid + ("||True" if m.group(2) else ""))
+if argv[:2] == ["delete", "pod"]:
+    st["deleted"] += [a for a in argv[2:] if not a.startswith("-") and a != os.environ["RA_NS"]]
+    out("")
+if argv[:2] == ["exec", "-i"]:
+    st["props"] = sys.stdin.read()
+    out("")
+if argv[0] == "exec" and "kafka-topics" in argv:
+    pw = re.search(r'password="([^"]*)"', st.get("props", "")).group(1)
+    out("", 0 if pw == st["sasl"]["confluent-admin"] else 1)
+save()
+os.execv(os.environ["RA_FAKE_OC"], [os.environ["RA_FAKE_OC"], *argv])
+"""
+
+
+@pytest.mark.parametrize("impl", ["plain", "scram"])
+def test_x2_sasl_rotate_admin_full_restart_path(run, impl):
+    fake_dir = run.tmp / "fakeoc"
+    fake_dir.mkdir()
+    (fake_dir / "oc").symlink_to(FAKE_TOOL)
+    stub = run.tmp / "bin/oc"
+    stub.unlink()
+    stub.write_text(ROTATE_ADMIN_OC)
+    stub.chmod(0o755)
+    state = run.tmp / "ra_state.json"
+    r = run(f"zsh {U}/x.2_confluent_add_sasl.sh --rotate-admin --yes --no-status", responses=_platform_responses(SASL_ON),
+            env={"RA_STATE": str(state), "RA_FAKE_OC": str(fake_dir / "oc"), "RA_NS": NS,
+                 "CONFLUENT_OPERATOR_SASL_IMPL": impl,
+                 "CONFLUENT_INTERNAL_KAFKA_SASL_MECHANISMS": "PLAIN,SCRAM-SHA-512" if impl == "scram" else "PLAIN"})
+    assert r.returncode == 0, r.out
+    data = json.loads(state.read_text())
+    assert data["sasl"]["confluent-admin"] != "old-pw"
+    deletes = [c for c in r.calls if c.startswith("oc delete pod")]
+    # controllers and brokers in ONE delete, then the components in one more
+    assert len(deletes) == 2, deletes
+    assert all(f"kraftcontroller-{i}" in deletes[0] and f"kafka-{i}" in deletes[0] for i in range(3)), deletes
+    assert "--wait=false" in deletes[0]
+    assert "schema-registry-0" in deletes[1] and "connect-0" in deletes[1] and "kafka-0" not in deletes[1]
+    assert "old password refused" in r.stdout and "new password accepted" in r.stdout, r.out
+    assert "Admin password 'confluent-admin' rotated." in r.stdout
+    assert not any(c.startswith("oc annotate") for c in r.calls)
+    assert data["sasl"]["confluent-admin"] not in r.out
+    if impl == "scram":
+        assert "registered confluent-admin" in r.stdout, r.out
+
+
 def test_x0_delete_crds_still_runs_when_the_namespace_is_already_gone(run):
     # Live clean-up test 2026-11-18: after a full uninstall the namespace is gone, and `x.0 --delete-crds`
     # stopped at "nothing to uninstall" without reaching the CRD step.
