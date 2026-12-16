@@ -226,6 +226,16 @@ if (( ${+functions[cpc_configured]} )) && cpc_configured; then
     run oc delete secret "${CONFLUENT_CPC_GATEWAY_LICENSE_SECRET:-confluent-gateway-licenses}" -n "${NS}" \
         --ignore-not-found
 fi
+# Confluent Gateway add-on on plain CP (only when confluent_vars.sh holds its block): same reasoning, its own
+# label pair (component confluent-gateway + its name) and license secret.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh"
+if (( ${+functions[gw_configured]} )) && gw_configured; then
+    echo "[INFO] Deleting the Confluent Gateway $(gw_var cp NAME) (if any)..."
+    run oc delete deployment,service,configmap,secret -n "${NS}" \
+        -l "app.kubernetes.io/component=confluent-gateway,app.kubernetes.io/name=$(gw_var cp NAME)" --ignore-not-found --wait=true
+    run oc delete secret "$(gw_var cp LICENSE_SECRET)" -n "${NS}" --ignore-not-found
+fi
 
 # Workloads first so nothing restarts a pod that holds a PVC open.
 run oc delete statefulset,deployment -n "${NS}" -l app.kubernetes.io/part-of=confluent --wait=true
@@ -261,6 +271,21 @@ if [[ "${KEEP_DATA}" != "true" ]]; then
     done
 else
     echo "[INFO] --keep-data: broker PVCs left in place."
+fi
+
+# Tiered Storage add-on (only when its helper is present and confluent_vars.sh holds its block): the bucket holds
+# the tiered part of the topic data, so it goes with the PVCs only; --keep-data keeps both.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh"
+if (( ${+functions[tier_configured]} )) && (( ${+functions[tier_uninstall_cleanup]} )) && tier_configured; then
+    if [[ "${KEEP_DATA}" == "true" ]]; then
+        echo "[INFO] --keep-data: the tiered-storage bucket claim and its credentials secret are kept (tiered topic data)."
+    elif [[ "${DRY_RUN}" == "true" ]]; then
+        echo "  [DRY-RUN] tier_uninstall_cleanup ${NS} (tiered-storage credentials secret + ObjectBucketClaim)"
+    else
+        echo "[INFO] Deleting the tiered-storage credentials secret and bucket claim..."
+        tier_uninstall_cleanup "${NS}" || echo "[WARN] Tiered-storage cleanup failed - check the ObjectBucketClaim in ${NS}." >&2
+    fi
 fi
 
 # Prep's artifacts (service account, SCC binding, pull secret) are deliberately

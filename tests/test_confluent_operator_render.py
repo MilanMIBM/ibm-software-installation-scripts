@@ -31,7 +31,8 @@ WRITE_GOLDEN = os.environ.get("CFK_RENDER_WRITE_GOLDEN") == "1"
 CASES = sorted(p.stem for p in FIXTURES.glob("*.json"))
 EXPECTED_CASES = {"plain", "sasl_plaintext", "sasl_ssl_repo", "sasl_ssl_cfk", "external", "scram", "c3_basic",
                   "c3_openshift", "no_c3", "xsmall", "connect_plugins_local", "connector_cr", "flink_env",
-                  "flink_app", "mds_ldap"} | {"cpc_ir", "cpc_mt"}  # + Confluent Private Cloud cases
+                  "flink_app", "mds_ldap"} | {"cpc_ir", "cpc_mt"} | {"tier_s3"}  # + CPC, Tiered Storage
+EXPECTED_CASES |= {"flink_env_ai"}  # + Flink AI statementDefaults
 COMPONENT_KINDS = {"KRaftController", "Kafka", "SchemaRegistry", "Connect", "KsqlDB", "KafkaRestProxy",
                    "ControlCenter"}
 

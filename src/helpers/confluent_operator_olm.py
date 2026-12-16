@@ -26,7 +26,7 @@ CLI (JSON on stdout unless --format says otherwise; exit 0, or 1 on bad argument
   retain-plan --pvcs F --cr Kind/name...     lines "<Kind/name>\\t<pvc>\\t<pv>" of the stateful CRs' data PVCs
   live-json --out F [--route-domain D] [--license-present B] [--pull-secret-present B] [--internal-tls-present B]
             [--external-tls-present B] [--ca-pair-present B] [--related-images F] [--connect-state F]
-            [--flink-defaults F] [--flink-env F]
+            [--flink-defaults F] [--flink-env F] [--tier-secret-present B]
 """
 
 import json
@@ -678,14 +678,15 @@ def main(argv):
         if cmd == "live-json":
             o = _parse(rest, {"out", "route-domain", "license-present", "pull-secret-present", "internal-tls-present",
                               "external-tls-present", "ca-pair-present", "related-images", "connect-state",
-                              "flink-defaults", "flink-env"})
+                              "flink-defaults", "flink-env", "tier-secret-present"})
             live = {}
             if o.get("route-domain"):
                 live["route_domain"] = o["route-domain"]
             for key, opt in (("license_present", "license-present"), ("pull_secret_present", "pull-secret-present"),
                              ("internal_tls_secret_present", "internal-tls-present"),
                              ("external_tls_secret_present", "external-tls-present"),
-                             ("ca_pair_present", "ca-pair-present")):
+                             ("ca_pair_present", "ca-pair-present"),
+                             ("tier_secret_present", "tier-secret-present")):
                 if opt in o:
                     live[key] = _b(o[opt])
             # Every object-valued live key is a JSON object or absent (never a list, string or null).

@@ -50,6 +50,8 @@ _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]];
 # ==============================================================================
 
 source "${_CP4D_REPO_ROOT}/src/helpers/confluent_helpers.sh"
+# Flink AI add-on (flink_ai_addon/): only defines functions; everything it adds is gated on FLINK_AI_ENABLED.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh" ]] && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh"
 SKIP_OPERATOR=false
 SKIP_CMF=false
 SKIP_RESOURCES=false
@@ -286,6 +288,29 @@ if [[ -n "${CONFLUENT_REGISTRY_USER:-}" ]]; then
 fi
 if [[ -n "${FLINK_LICENSE_KEY:-}" ]]; then
     _cmf_args+=(--set "license.secretRef=${FLINK_LICENSE_SECRET}")
+fi
+
+# Flink AI add-on (flink_ai_addon/1.1_flink_ai_enable.sh): environment catalog, artifact storage on the
+# add-on's bucket, compile workers and the model endpoint allow list come from a values file, only while
+# FLINK_AI_ENABLED=true. Until the enable script has made the bucket (and its credentials Secret), CMF is
+# installed without them and the enable script re-runs this one.
+if (( ${+functions[flink_ai_enabled]} )) && flink_ai_enabled; then
+    _f11_ai_values="${MANIFEST_DIR}/cmf-ai-values.yaml"
+    _f11_ai_secret="$(flink_ai_artifacts_secret)"
+    if ! flink_ai_values_ready; then
+        echo "[WARN] Flink AI is enabled but its artifact bucket is not set up yet - CMF installed without the AI values;" >&2
+        echo "[WARN] run flink_ai_addon/1.1_flink_ai_enable.sh (it re-runs this script)." >&2
+    elif ! oc get secret "${_f11_ai_secret}" -n "${NS}" &>/dev/null; then
+        echo "[WARN] Flink AI: Secret '${_f11_ai_secret}' (artifact bucket credentials) is missing in '${NS}' - CMF installed" >&2
+        echo "[WARN] without the AI values; run flink_ai_addon/1.1_flink_ai_enable.sh." >&2
+    elif flink_ai_cmf_values "${_f11_ai_values}"; then
+        _cmf_args+=(-f "${_f11_ai_values}")
+        echo "[INFO] Flink AI: CMF values ${_f11_ai_values} (environment catalog, artifacts, compile workers)."
+    else
+        echo "[ERROR] Flink AI: the CMF values could not be rendered (see above) - CMF not installed." >&2
+        exit 1
+    fi
+    unset _f11_ai_secret
 fi
 
 # Operator mode (contract 2.5, plan 15.13 item 15 / E5): CMF 2.5 runs under restricted-v2. 1.0 grants
@@ -562,16 +587,29 @@ if [[ "${_F11_CFK:-}" == true ]]; then
     _cfo_int "${CONFLUENT_OPERATOR_COMPONENT_TIMEOUT:-}" 600
     cfo_wait_status_field "${_F11_CFK_NS}" "FlinkEnvironment/${FLINK_ENVIRONMENT}" '{.status.cmfSync.status}' Created "${REPLY}" \
         || { echo "[ERROR] FlinkEnvironment/${FLINK_ENVIRONMENT} did not reach cmfSync Created - is ENABLE_CMF_DAY2_OPS=true set on the CFK Subscription watching '${_F11_CFK_NS}'? (operator/1.0o_flink_operator_olm.sh sets it)" >&2; exit 1; }
+    # Flink AI add-on: CFK 3.4.1 does not carry statementDefaults to CMF - write them over REST.
+    if (( ${+functions[flink_ai_configured]} )) && flink_ai_configured; then
+        flink_ai_cmf_sync_statement_defaults "${CMF_URL}" "${FLINK_ENVIRONMENT}" "${MANIFEST_DIR}" \
+            || { flink_ai_enabled && exit 1; }
+    fi
 else
+    # Flink AI add-on: the model server URLs as statement defaults (ai.models.<m>.endpoint). An update
+    # replaces every default it is not given, so a disabled add-on drops them again.
+    _f11_stmt=()
+    if (( ${+functions[flink_ai_enabled]} )) && flink_ai_enabled \
+            && flink_ai_statement_defaults "${MANIFEST_DIR}/environment-statement-defaults.json"; then
+        _f11_stmt=(--statement-defaults "${MANIFEST_DIR}/environment-statement-defaults.json")
+        echo "[INFO] Flink AI: statement defaults ${MANIFEST_DIR}/environment-statement-defaults.json"
+    fi
     if confluent flink environment describe "${FLINK_ENVIRONMENT}" --url "${CMF_URL}" &>/dev/null; then
         echo "[INFO] Environment '${FLINK_ENVIRONMENT}' already exists - updating its defaults."
         confluent flink environment update "${FLINK_ENVIRONMENT}" \
-            --defaults "${_defaults_file}" --url "${CMF_URL}" >/dev/null
+            --defaults "${_defaults_file}" "${_f11_stmt[@]}" --url "${CMF_URL}" >/dev/null
     else
         echo "[INFO] Creating environment '${FLINK_ENVIRONMENT}' -> namespace ${NS}..."
         confluent flink environment create "${FLINK_ENVIRONMENT}" \
             --kubernetes-namespace "${NS}" \
-            --defaults "${_defaults_file}" \
+            --defaults "${_defaults_file}" "${_f11_stmt[@]}" \
             --url "${CMF_URL}" >/dev/null
     fi
 fi

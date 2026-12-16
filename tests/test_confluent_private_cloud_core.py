@@ -121,7 +121,8 @@ def test_ir_overrides():
 
 
 @pytest.mark.parametrize("v,ok", [("4.1-IV1", 0), ("4_1_IV1", 0), ("4.2-IV0", 0), ("5.0-IV0", 0), ("4.1-IV3", 0),
-                                  ("4.1-IV0", 1), ("4.0-IV3", 1), ("3.9-IV0", 1), ("junk", 1), ("", 1)])
+                                  ("4.1-IV0", 1), ("4.0-IV3", 1), ("3.9-IV0", 1), ("junk", 1), ("", 1),
+                                  ("4.4-IV2A", 0), ("4.1-IV0A", 1), ("UNKNOWN", 1)])
 def test_metadata_version_compare(v, ok):
     assert status(f"cpc_metadata_version_ok '{v}'") == ok
 
@@ -138,6 +139,19 @@ def test_metadata_version_parse_and_no_cluster():
     r = zsh("oc() { return 1; }; cpc_metadata_version ns1; echo rc=$?", CONFLUENT_DEPLOY_MODE="scripts")
     assert r.stdout == "rc=0\n"
 
+
+def test_metadata_version_cp_server_level_falls_back_to_broker_log():
+    # Live itz-bqahlr (CP 8.4.1): the Apache tool prints "UNKNOWN 0" for the
+    # cp-server level 4.4-IV2A; the broker log carries the real level.
+    features = ("Feature: metadata.version  SupportedMinVersion: 3.3-IV3  SupportedMaxVersion: 4.4-IV2  "
+                "FinalizedVersionLevel: UNKNOWN 0  Epoch: 1187970")
+    log = ("[INFO] ... [BrokerMetadataPublisher id=0] Publishing initial metadata at offset "
+           "OffsetAndEpoch[offset=155727, epoch=80] with metadata.version Optional[4.4-IV2A].")
+    script = (f"oc() {{ case \"$1\" in exec) print -r -- '{features}';; logs) print -r -- '{log}';; esac; }}; "
+              "cpc_metadata_version ns1")
+    r = zsh(script, CONFLUENT_DEPLOY_MODE="scripts")
+    assert r.stdout == "4.4-IV2A\n"
+    assert zsh("cpc_normalize_metadata_version 4_4_IV2A").stdout == "4.4-IV2A\n"
 
 def test_check_config_shell_status():
     bad = zsh("cpc_check_config", CONFLUENT_CPC_GATEWAY_ENABLED="true", CONFLUENT_CPC_GATEWAY_EXPOSE="route")
@@ -250,8 +264,7 @@ def test_render_gateway_scripts():
     route = gw["routes"][0]
     assert route["endpoint"] == "confluent-gateway.conf.svc.cluster.local:19092"
     assert route["brokerIdentificationStrategy"] == {"type": "port"}
-    assert route["security"]["client"]["authentication"]["type"] == "none"
-    assert "cluster" not in route["security"]
+    assert "security" not in route   # passthrough (live finding 2026-12-16, wave-2 contract section 10)
     assert gw["admin"] == {"port": 9190, "endpoints": {"metrics": True}}
     ports = svc["spec"]["ports"]
     assert len(ports) == 1 + 3 + 1
@@ -287,7 +300,7 @@ def test_render_gateway_scripts_variants():
                                    CONFLUENT_CPC_GATEWAY_EXPOSE="NodePort", CONFLUENT_BROKER_REPLICAS="1"), "scripts")
     cm, dep, svc = objs
     route = yaml.safe_load(cm["data"]["gateway.yaml"])["gateway"]["routes"][0]
-    assert route["security"]["client"]["authentication"]["type"] == "plain"
+    assert "security" not in route   # SASL on: still passthrough, the brokers authenticate
     assert dep["spec"]["template"]["spec"]["imagePullSecrets"] == [{"name": "pull"}]
     assert "GATEWAY_LICENSES" not in json.dumps(dep)
     assert svc["spec"]["type"] == "NodePort" and len(svc["spec"]["ports"]) == 3
@@ -311,6 +324,8 @@ def test_render_gateway_operator():
     kc = spec["streamingDomains"][0]["kafkaCluster"]
     assert kc["bootstrapServers"][0]["endpoint"] == "SASL_SSL://kafka.conf.svc.cluster.local:9071"
     assert (kc["nodeIdRanges"][0]["start"], kc["nodeIdRanges"][0]["end"]) == (0, 3)
+    # SASL_SSL brokers, still passthrough: type plain would make the gateway terminate SASL (crash, no jaasConfig).
+    assert spec["routes"][0]["security"] == {"client": {"authentication": {"type": "none"}}}
     assert "externalAccess" not in spec
     assert "runAsUser" not in json.dumps(gw)
     lb = cpc.render_gateway(_doc({"cfk_init_image": "reg/init:9"}, CONFLUENT_CPC_GATEWAY_EXPOSE="loadbalancer"),

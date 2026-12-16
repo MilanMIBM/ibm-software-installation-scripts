@@ -230,6 +230,13 @@ else
     run oc delete deployment,service,route,configmap -n "${NS}" \
         -l app.kubernetes.io/part-of=confluent-flink --ignore-not-found
     run oc delete secret "${FLINK_LICENSE_SECRET}" "${FLINK_S3_SECRET}" "${FLINK_AUTH_SECRET:-cmf-oauth}" -n "${NS}" --ignore-not-found
+    # Flink AI add-on: model servers, their NetworkPolicy and caches, the artifact bucket (only when configured).
+    [[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh" ]] && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh"
+    if (( ${+functions[flink_ai_uninstall_cleanup]} )) && flink_ai_configured; then
+        _fai_args=()
+        [[ "${KEEP_DATA}" == "true" ]] && _fai_args+=(--keep-data)
+        flink_ai_uninstall_cleanup "${NS}" "${_fai_args[@]}"
+    fi
 
     if [[ "${KEEP_DATA}" != "true" ]]; then
         echo "[INFO] Deleting PVCs..."

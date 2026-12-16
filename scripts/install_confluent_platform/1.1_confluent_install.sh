@@ -523,6 +523,27 @@ if [[ "${_cpc_on}" == "true" ]]; then
         echo "[WARN] Skipping Multi-Tenancy; the platform install continues without it."
     fi
 fi
+# Tiered Storage (optional add-on). The helper is guarded: when it is missing or
+# CONFLUENT_TIER_ENABLED != true everything below is a no-op and the rendered
+# StatefulSet stays byte-identical. The broker property list comes from
+# confluent_tiered_storage.py; the S3 credentials Secret is mounted further down.
+_tier_on=false
+_tier_helpers="${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh"
+[[ -f "${_tier_helpers}" ]] && source "${_tier_helpers}"
+if (( ${+functions[tier_enabled]} )) && tier_enabled; then
+    _tier_on=true
+    if ! tier_secret_present "${NS}"; then
+        echo "[ERROR] tiered storage: secret $(tier_secret_name) missing - run install_confluent_tiered_storage_addon/1.1_tier_bucket.sh" >&2
+        exit 1
+    fi
+    _tier_env="$(tier_scripts_broker_env)" || { echo "[ERROR] tiered storage: invalid settings (above) - fix them in confluent_vars.sh." >&2; exit 1; }
+    while [[ "${_tier_env}" == $'\n'* ]]; do _tier_env="${_tier_env#$'\n'}"; done
+    if [[ -n "${_tier_env//[[:space:]]/}" ]]; then
+        _license_env="${_license_env}${_nl}${_tier_env}"
+    fi
+    unset _tier_env
+fi
+unset _tier_helpers
 unset _cpc_helpers _license_value
 
 # On the deferred first pass the brokers are deliberately coming up PLAINTEXT
@@ -813,6 +834,20 @@ if [[ "${CONFLUENT_EXTERNAL_KAFKA_ENABLED}" == "true" ]]; then
             defaultMode: 0400"
 
     echo "[INFO] External Kafka listener enabled (SASL_SSL / ${CONFLUENT_EXTERNAL_KAFKA_SASL_MECHANISMS}, advertised on *.${_ext_domain}:443)."
+fi
+
+# Tiered Storage: the S3 credentials Secret at /mnt/secrets/<secret> (the brokers'
+# confluent.tier.s3.cred.file.path) and a checksum of its data as a pod
+# annotation, so new credentials roll the brokers. Nothing when the add-on is off.
+if [[ "${_tier_on}" == "true" ]]; then
+    _broker_mds_mounts+="$(tier_scripts_broker_mounts)"
+    _broker_volumes+="$(tier_scripts_broker_volumes)"
+    _tier_sum="$(tier_creds_checksum "${NS}")"
+    if [[ -n "${_tier_sum}" ]]; then
+        _broker_auth_annotation+="
+        confluent.ibm-scripts/tier-creds-checksum: '${_tier_sum}'"
+    fi
+    unset _tier_sum
 fi
 
 # The SASL mounts were built before _broker_volumes/_broker_mds_mounts were

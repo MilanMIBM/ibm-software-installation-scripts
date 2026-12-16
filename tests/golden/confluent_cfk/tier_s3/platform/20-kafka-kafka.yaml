@@ -1,0 +1,66 @@
+apiVersion: platform.confluent.io/v1beta1
+kind: Kafka
+metadata:
+  name: kafka
+  namespace: confluent
+  labels:
+    app.kubernetes.io/part-of: confluent
+    confluent.ibm-scripts/installed-by: local.confluent
+    confluent.ibm-scripts/deploy-mode: operator
+spec:
+  replicas: 3
+  image:
+    application: docker.io/confluentinc/cp-server:8.4.0
+    init: docker.io/confluentinc/confluent-init-container:3.4.1
+  dataVolumeCapacity: 100Gi
+  storageClass:
+    name: ocs-storagecluster-ceph-rbd
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests:
+        cpu: '1'
+        memory: 4Gi
+      limits:
+        cpu: '2'
+        memory: 8Gi
+    annotations:
+      confluent.ibm-scripts/tier-creds-checksum: 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08
+  injectLabels:
+    app.kubernetes.io/part-of: confluent
+  dependencies:
+    kRaftController:
+      clusterRef:
+        name: kraftcontroller
+    metricsClient:
+      url: http://control-center.confluent.svc.cluster.local:9090
+  mountedSecrets:
+  - secretRef: confluent-tier-s3-credentials
+  configOverrides:
+    server:
+    - default.replication.factor=3
+    - min.insync.replicas=2
+    - num.partitions=3
+    - offsets.topic.replication.factor=3
+    - transaction.state.log.replication.factor=3
+    - transaction.state.log.min.isr=2
+    - transaction.max.timeout.ms=3600000
+    - group.initial.rebalance.delay.ms=0
+    - confluent.license.topic.replication.factor=3
+    - confluent.balancer.topic.replication.factor=3
+    - confluent.metadata.topic.replication.factor=3
+    - confluent.consumer.lag.emitter.enabled=true
+    - confluent.schema.registry.url=http://schema-registry.confluent.svc.cluster.local:8081
+    - auto.create.topics.enable=true
+    - confluent.tier.feature=true
+    - confluent.tier.enable=true
+    - confluent.tier.backend=S3
+    - confluent.tier.s3.bucket=confluent-tiered-storage-0a1b2c3d-4e5f-6789-abcd-ef0123456789
+    - confluent.tier.s3.region=us-east-1
+    - confluent.tier.s3.aws.endpoint.override=http://s3.openshift-storage.svc:80
+    - confluent.tier.s3.ipv6.enabled=false
+    - confluent.tier.s3.force.path.style.access=true
+    - confluent.tier.s3.sse.algorithm=none
+    - confluent.tier.s3.cred.file.path=/mnt/secrets/confluent-tier-s3-credentials/s3-credentials.properties
+    - confluent.tier.local.hotset.ms=86400000
+    - confluent.tier.metadata.replication.factor=3

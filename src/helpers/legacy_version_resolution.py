@@ -50,6 +50,12 @@ LEGACY_PINS = {
     "confluent/operator/flink_sql_image": "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1",
     # Confluent Private Cloud add-on
     "confluent/cpc/gateway_image": "confluentinc/cpc-gateway:1.4.0",
+    "flink/sql_image_2_3": "confluentinc/cp-flink-sql:2.3-cmf2.5-cp3",
+    "flink/sql_version_2_3": "v2_3",
+    "flink/ai_models_image": "confluentinc/cp-flink-models:1.0.0",
+    "flink/ai_functions_jar": "io.confluent.flink:cp-flink-ai-detect-anomalies:1.0.0",
+    "confluent/cli_image": "confluentinc/confluent-cli:4.84.0",
+    "confluent/gateway/gateway_image": "confluentinc/confluent-gateway:1.4.0",
     # OLM channels the install scripts wrote literally
     "channel.nfd": "stable",
     "channel.servicemeshoperator": "stable",

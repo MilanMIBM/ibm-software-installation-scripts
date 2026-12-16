@@ -135,12 +135,29 @@ fi
 # Status (non-zero = a component is not ready yet) only warns.
 h_step         prep             "${DO_CONFLUENT_PREP}"             "1.0 confluent prep" \
     "${SCRIPT_DIR}/1.0_confluent_prep.sh"
+# Tiered Storage add-on: the steps exist only when confluent_vars.sh holds the tiered storage block (any
+# CONFLUENT_TIER_* var set), so the plan without it is unchanged. The bucket + credentials Secret come BEFORE the
+# install (1.1 refuses an enabled add-on without its Secret); DO_TIER_BUCKET_STEP / DO_TIER_ADDON default to
+# CONFLUENT_TIER_CHAIN (true).
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh"
+if (( ${+functions[tier_configured]} )) && tier_configured; then
+    DO_TIER_BUCKET_STEP="${(L)${DO_TIER_BUCKET_STEP:-${CONFLUENT_TIER_CHAIN:-true}}// /}"   # tier bucket + Secret
+    h_step     tiered-storage-bucket "${DO_TIER_BUCKET_STEP}"     "tiered storage bucket + credentials" \
+        "${SCRIPT_DIR}/install_confluent_tiered_storage_addon/1.1_tier_bucket.sh" --from-platform-chain
+fi
 h_step         install          "${DO_CONFLUENT_INSTALL}"          "1.1 confluent install" \
     "${SCRIPT_DIR}/1.1_confluent_install.sh"
 h_step --warn  status           "${DO_CONFLUENT_STATUS}"           "1.2 confluent status" \
     "${SCRIPT_DIR}/1.2_confluent_status.sh"
 h_step         instance-details "${DO_CONFLUENT_INSTANCE_DETAILS}" "1.3 confluent get instance details" \
     "${SCRIPT_DIR}/1.3_confluent_get_instance_details.sh"
+if (( ${+functions[tier_configured]} )) && tier_configured; then
+    DO_TIER_ADDON="${(L)${DO_TIER_ADDON:-${CONFLUENT_TIER_CHAIN:-true}}// /}"   # Tiered Storage add-on chain
+    h_step     tiered-storage   "${DO_TIER_ADDON}"                 "confluent tiered storage" \
+        "${SCRIPT_DIR}/install_confluent_tiered_storage_addon/full_installprocess-confluent_tiered_storage.sh" \
+        --from-platform-chain
+fi
 # Confluent Private Cloud add-on: the step exists only when confluent_vars.sh holds the CPC block
 # (CONFLUENT_PRIVATE_CLOUD_ENABLED set at all), so the plan without it is unchanged. DO_CPC_ADDON
 # (default CONFLUENT_CPC_CHAIN, true) turns it off; the promote skips the platform re-run because 1.1 just ran.
@@ -151,6 +168,15 @@ if (( ${+functions[cpc_configured]} )) && cpc_configured; then
     h_step     private-cloud    "${DO_CPC_ADDON}"                  "confluent private cloud promote" \
         "${SCRIPT_DIR}/promote_instance_to_confluent_private_cloud/full_installprocess-confluent_private_cloud.sh" \
         --from-platform-chain
+fi
+# Confluent Gateway on plain CP (install_confluent_gateway_addon): only when its block is in confluent_vars.sh
+# (gw_configured); DO_GATEWAY_ADDON defaults to CONFLUENT_GATEWAY_CHAIN (true).
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh"
+if (( ${+functions[gw_configured]} )) && gw_configured; then
+    DO_GATEWAY_ADDON="${(L)${DO_GATEWAY_ADDON:-${CONFLUENT_GATEWAY_CHAIN:-true}}// /}"   # plain-CP Gateway
+    h_step     gateway          "${DO_GATEWAY_ADDON}"              "confluent gateway (plain CP)" \
+        "${SCRIPT_DIR}/install_confluent_gateway_addon/full_installprocess-confluent_gateway.sh" --from-platform-chain
 fi
 h_step         iceberg          "${DO_ICEBERG_WATSONX_SETUP}"      "iceberg watsonx.data integration" \
     "${SCRIPT_DIR}/utility_scripts_confluent_platform/x.6_confluent_setup_iceberg_watsonx.sh"

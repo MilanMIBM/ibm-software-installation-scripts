@@ -49,6 +49,24 @@ try:
 except ImportError:
     sys.path.insert(0, HERE)
     from version_catalog import catalog_value
+# Tiered Storage add-on rules and broker settings (.claude/plans/confluent-addons-wave2 §2). Missing module: a
+# config that enables the add-on fails with an [ERROR]; everything else renders as before.
+try:
+    from . import confluent_tiered_storage as _tier_mod
+except ImportError:
+    try:
+        import confluent_tiered_storage as _tier_mod
+    except ImportError:  # pragma: no cover - the module ships with this one
+        _tier_mod = None
+# Flink AI add-on (.claude/plans/confluent-addons-wave2 §5): the FlinkEnvironment's statementDefaults. Missing
+# module: no statementDefaults, everything else renders as before.
+try:
+    from . import confluent_flink_ai as _flink_ai_mod
+except ImportError:
+    try:
+        import confluent_flink_ai as _flink_ai_mod
+    except ImportError:  # pragma: no cover - the module ships with this one
+        _flink_ai_mod = None
 
 
 # ------------------------------------------------------------------------------
@@ -280,6 +298,28 @@ ALLOWED_INPUT_VARS = frozenset(
         "CONFLUENT_CPC_MULTI_TENANCY",
         "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES",
         "CFO_LICENSE_CHECKSUM",
+        # Tiered Storage add-on (read only when CONFLUENT_TIER_ENABLED=true). The S3 keys CONFLUENT_TIER_S3_ACCESS_KEY /
+        # _SECRET_KEY are secrets (SECRET_VAR_RE) and never allowed; CFO_TIER_CREDS_CHECKSUM is the sha256 of the
+        # derived credentials Secret's data, computed by cfo_render.
+        "CONFLUENT_TIER_ENABLED",
+        "CONFLUENT_TIER_CHAIN",
+        "CONFLUENT_TIER_BUCKET_SOURCE",
+        "CONFLUENT_TIER_OBC_NAME",
+        "CONFLUENT_TIER_OBC_STORAGE_CLASS",
+        "CONFLUENT_TIER_S3_BUCKET",
+        "CONFLUENT_TIER_S3_ENDPOINT",
+        "CONFLUENT_TIER_S3_REGION",
+        "CONFLUENT_TIER_S3_PREFIX",
+        "CONFLUENT_TIER_S3_FORCE_PATH_STYLE",
+        "CONFLUENT_TIER_S3_SSE_ALGORITHM",
+        "CONFLUENT_TIER_CREDENTIALS_SECRET",
+        "CONFLUENT_TIER_ENABLE_DEFAULT",
+        "CONFLUENT_TIER_HOTSET_MS",
+        "CONFLUENT_TIER_METADATA_RF",
+        "CFO_TIER_CREDS_CHECKSUM",
+        # Flink AI add-on (set flink: statementDefaults only when FLINK_AI_ENABLED=true). No secret is read.
+        "FLINK_AI_ENABLED",
+        "FLINK_AI_MODELS",
     }
 )
 assert not [
@@ -828,6 +868,36 @@ def _cpc(ctx, m, replicas):
     return cpc
 
 
+def _tier(ctx):
+    """Tiered Storage settings of the Kafka CR; None when CONFLUENT_TIER_ENABLED is not true (nothing rendered).
+    Rules and the property list come from confluent_tiered_storage.py (same messages as
+    confluent_operator_config.tier_platform_rules); the credentials Secret must exist (live.tier_secret_present)."""
+    if not ctx.flag("CONFLUENT_TIER_ENABLED", False):
+        return None
+    if _tier_mod is None:
+        ctx.error("tiered storage: src/helpers/confluent_tiered_storage.py is missing")
+        return None
+    values = dict(ctx.vars)
+    errors, warnings = _tier_mod.platform_rules(values, secret_present=ctx.live_flag("tier_secret_present"))
+    for msg in errors:
+        ctx.error(msg)
+    for msg in warnings:
+        ctx.warn(msg)
+    tier = {
+        "overrides": _tier_mod.server_overrides(values),
+        # CRD (CFK 3.4.1, verified live): mountedSecrets[].secretRef; every key lands in /mnt/secrets/<secretRef>/.
+        "mounted_secrets": [{"secretRef": _tier_mod.secret_name(values)}],
+        "pod_annotations": None,
+    }
+    checksum = ctx.get("CFO_TIER_CREDS_CHECKSUM")
+    if checksum is not None:
+        if not SHA256_RE.match(checksum):
+            ctx.error("CFO_TIER_CREDS_CHECKSUM must be a lowercase sha256 hex digest")
+        else:
+            tier["pod_annotations"] = {_tier_mod.CREDS_CHECKSUM_ANNOTATION: checksum}
+    return tier
+
+
 def _platform_items(ctx):
     m = _common(ctx)
     images = _images(ctx, m)
@@ -855,6 +925,7 @@ def _platform_items(ctx):
             f"CONFLUENT_REPLICATION_FACTOR={rf} is larger than CONFLUENT_BROKER_REPLICAS={replicas}"
         )
     cpc = _cpc(ctx, m, replicas)
+    tier = _tier(ctx)
 
     # Secrets the CRs reference must exist (the caller creates them first and reports presence).
     if (
@@ -1013,6 +1084,28 @@ def _platform_items(ctx):
         overrides += _scram_overrides(m)
         if cpc:
             overrides += cpc["ir_overrides"]
+        if tier:
+            overrides += tier["overrides"]
+
+    kafka_extra = (
+        {
+            k: v
+            for k, v in (
+                ("pod_annotations", cpc["pod_annotations"]),
+                ("multi_tenant", cpc["multi_tenant"]),
+            )
+            if v
+        }
+        if cpc
+        else {}
+    )
+    if tier:
+        if tier["pod_annotations"]:
+            kafka_extra["pod_annotations"] = {
+                **(kafka_extra.get("pod_annotations") or {}),
+                **tier["pod_annotations"],
+            }
+        kafka_extra["mounted_secrets"] = tier["mounted_secrets"]
 
     authorization, services, kafka_rest_dep = None, None, None
     if m["mds"]:
@@ -1059,18 +1152,7 @@ def _platform_items(ctx):
                 "kafka_rest_dep": kafka_rest_dep,
                 "metrics_url": m["urls"]["prometheus"] if on["c3"] else None,
                 "server_overrides": overrides,
-                **(
-                    {
-                        k: v
-                        for k, v in (
-                            ("pod_annotations", cpc["pod_annotations"]),
-                            ("multi_tenant", cpc["multi_tenant"]),
-                        )
-                        if v
-                    }
-                    if cpc
-                    else {}
-                ),
+                **kafka_extra,
             },
         )
     )
@@ -1812,10 +1894,21 @@ def _flink_items(ctx):
                 "name": m["environment"],
                 "defaults": defaults,
                 "secrets": {str(k): str(v) for k, v in secrets.items()},
+                "statement_defaults": _flink_ai_statement_defaults(ctx, m),
             },
         ),
     ]
     return m, items, []
+
+
+def _flink_ai_statement_defaults(ctx, m):
+    """Flink AI add-on: the model server URLs (ai.models.<m>.endpoint) as statementDefaults; None when off."""
+    if _flink_ai_mod is None or not ctx.flag("FLINK_AI_ENABLED", False):
+        return None
+    values = {"FLINK_AI_ENABLED": "true", "PROJECT_CONFLUENT_FLINK": m["flink_project"]}
+    if ctx.get("FLINK_AI_MODELS") is not None:
+        values["FLINK_AI_MODELS"] = ctx.get("FLINK_AI_MODELS")
+    return _flink_ai_mod.statement_defaults(values)
 
 
 def _flink_version(ctx):

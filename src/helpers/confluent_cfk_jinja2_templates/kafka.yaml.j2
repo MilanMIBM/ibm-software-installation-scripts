@@ -55,6 +55,10 @@ spec:
 {% if c.services %}
   services: {{ c.services | j }}
 {% endif %}
+{# Tiered Storage add-on: the S3 credentials Secret, mounted at /mnt/secrets/<secretRef>/ (cred.file.path). #}
+{% if c.get("mounted_secrets") %}
+  mountedSecrets: {{ c.mounted_secrets | j }}
+{% endif %}
   configOverrides:
     server:
 {% for line in c.server_overrides %}

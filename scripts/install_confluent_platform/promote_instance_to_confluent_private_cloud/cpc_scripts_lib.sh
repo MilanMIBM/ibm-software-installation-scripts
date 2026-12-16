@@ -18,6 +18,10 @@ _CPCL_LOADED=1
 
 CPCL_DIR="${${(%):-%x}:A:h}"
 CPCL_PLATFORM_DIR="${CPCL_DIR:h}"
+# The gw_* gateway functions behind the cpcl_gateway_* wrappers (flavor cpc).
+_cpcl_gw_helpers="${_CP4D_REPO_ROOT:-${CPCL_DIR:h:h:h}}/src/helpers/confluent_gateway_helpers.sh"
+[[ -f "${_cpcl_gw_helpers}" ]] && source "${_cpcl_gw_helpers}"
+unset _cpcl_gw_helpers
 CPCL_GATEWAY_RES="gateways.platform.confluent.io"
 CPCL_LKC_RES="logicalkafkaclusters.platform.confluent.io"
 CPCL_KAFKA_RES="kafkas.platform.confluent.io"
@@ -36,6 +40,10 @@ cpcl_usage() {
 cpcl_require_helpers() {
     if ! (( ${+functions[cpc_enabled]} )); then
         print -r -- "[ERROR] src/helpers/confluent_cpc_helpers.sh is missing or did not load - cannot continue." >&2
+        exit 1
+    fi
+    if ! (( ${+functions[gw_apply]} )); then
+        print -r -- "[ERROR] src/helpers/confluent_gateway_helpers.sh is missing or did not load - cannot continue." >&2
         exit 1
     fi
 }
@@ -201,37 +209,12 @@ cpcl_rerun_platform() {
 # ------------------------------------------------------------------------------
 # Gateway
 # ------------------------------------------------------------------------------
+# The gateway functions live in src/helpers/confluent_gateway_helpers.sh (gw_* <flavor>, shared
+# with install_confluent_gateway_addon/); these wrappers keep the CPC names and behaviour (flavor cpc).
 # cpcl_gateway_secret <ns> - secret CONFLUENT_CPC_GATEWAY_LICENSE_SECRET, key
 # licenses.txt = cpc_license_key (empty = trial mode). The key reaches a umask
 # 077 temp file and oc's --from-file only, never argv or the terminal.
-cpcl_gateway_secret() {
-    local ns="$1" secret="${CONFLUENT_CPC_GATEWAY_LICENSE_SECRET}" key tmp rc=0
-    key="$(cpc_license_key 2>/dev/null || true)"
-    if [[ -z "${key}" ]]; then
-        # Without a key the renderer leaves GATEWAY_LICENSES out, so no secret is needed.
-        print -r -- "[WARN] No CONFLUENT_CPC_LICENSE_KEY / CONFLUENT_LICENSE_KEY: the gateway runs in TRIAL mode (at most 4 routes)." >&2
-        return 0
-    fi
-    if [[ "${DRY_RUN:-false}" == true ]]; then
-        print -r -- "  [DRY-RUN] secret/${secret} key licenses.txt ($([[ -n "${key}" ]] && print -r -- set || print -r -- empty))"
-        return 0
-    fi
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/cpc-gw.XXXXXX")" || return 1
-    chmod 700 "${tmp}"
-    {
-        ( umask 077; print -rn -- "${key}" > "${tmp}/licenses.txt" ) || rc=1
-        if (( rc == 0 )); then
-            oc create secret generic "${secret}" -n "${ns}" --from-file=licenses.txt="${tmp}/licenses.txt" \
-                    --dry-run=client -o yaml \
-                | oc label --local -f - "${CPCL_PART_OF_LABEL}" "${CPCL_COMPONENT_LABEL}" -o yaml \
-                | oc apply -f - >/dev/null || rc=1
-        fi
-    } always {
-        rm -rf "${tmp}"
-    }
-    (( rc == 0 )) && print -r -- "[INFO] License secret ${secret} (key licenses.txt) applied."
-    return "${rc}"
-}
+cpcl_gateway_secret() { gw_secret cpc "$1"; }
 
 # cpcl_live_json <file> - the renderer's live facts: pull secret present, CFK init image (operator mode).
 cpcl_live_json() {
@@ -264,170 +247,23 @@ cpcl_render() {
 
 # cpcl_gateway_wait <ns> - scripts: rollout status of the Deployment; operator:
 # the Gateway CR's status.phase RUNNING, polled with [i/n] lines.
-cpcl_gateway_wait() {
-    local ns="$1" name="${CONFLUENT_CPC_GATEWAY_NAME}" t e=0 phase ready
-    t="$(cpcl_seconds "${CONFLUENT_ROLLOUT_TIMEOUT:-600s}")"
-    if ! cf_is_operator_mode; then
-        print -r -- "[INFO] Waiting for deployment/${name} (timeout ${t}s)..."
-        oc rollout status "deployment/${name}" -n "${ns}" --timeout="${t}s"
-        return
-    fi
-    local n=$(( (t + CPCL_POLL_INTERVAL - 1) / CPCL_POLL_INTERVAL + 1 )) i=0
-    while true; do
-        (( i += 1 ))
-        phase="$(oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-        ready="$(oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
-        print -r -- "  [${i}/${n}] Gateway/${name}: phase=${phase:-none} ready=${ready:-0}/${CONFLUENT_CPC_GATEWAY_REPLICAS} [${e}s/${t}s]"
-        [[ "${(U)phase}" == RUNNING ]] && return 0
-        if [[ "${(U)phase}" == (FAILED|ERROR) ]]; then
-            print -r -- "[ERROR] Gateway/${name} is ${phase}." >&2
-            oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" \
-                -o jsonpath='{range .status.conditions[*]}{.type}={.status} {.reason}: {.message}{"\n"}{end}' >&2 2>/dev/null || true
-            return 1
-        fi
-        if (( e >= t )); then
-            print -r -- "[ERROR] Gateway/${name} not RUNNING after ${t}s." >&2
-            oc describe "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" 2>/dev/null | tail -n 20 >&2 || true
-            return 1
-        fi
-        sleep "${CPCL_POLL_INTERVAL}"
-        e=$(( e + CPCL_POLL_INTERVAL ))
-    done
-}
+cpcl_gateway_wait() { gw_wait cpc "$1"; }
 
 # cpcl_gateway_apply <ns> - license secret, render, apply, wait.
-cpcl_gateway_apply() {
-    local ns="$1" tmp rc=0 f
-    local -a files
-    print -r -- "[INFO] Gateway ${CONFLUENT_CPC_GATEWAY_NAME} ($(cpcl_mode) mode, ${CONFLUENT_CPC_GATEWAY_REPLICAS} replicas, expose ${CONFLUENT_CPC_GATEWAY_EXPOSE})"
-    cpcl_gateway_secret "${ns}" || return 1
-    tmp="$(mktemp -d "${TMPDIR:-/tmp}/cpc-render.XXXXXX")" || return 1
-    {
-        cpcl_render render-gateway "${tmp}/gateway" || rc=1
-        if (( rc == 0 )); then
-            files=("${tmp}"/gateway/*.y(a|)ml(N))
-            if (( ! ${#files} )); then
-                print -r -- "[ERROR] confluent_cpc.py rendered no gateway files." >&2
-                rc=1
-            fi
-        fi
-        if (( rc == 0 )); then
-            local k=0
-            for f in "${files[@]}"; do
-                (( k += 1 ))
-                if [[ "${DRY_RUN:-false}" == true ]]; then
-                    print -r -- "  [DRY-RUN] [${k}/${#files}] oc apply -n ${ns} -f ${f:t}"
-                else
-                    print -r -- "  [${k}/${#files}] oc apply -f ${f:t}"
-                    oc apply -n "${ns}" -f "${f}" || { rc=1; break; }
-                fi
-            done
-        fi
-    } always {
-        rm -rf "${tmp}"
-    }
-    (( rc == 0 )) || return 1
-    [[ "${DRY_RUN:-false}" == true ]] && return 0
-    cpcl_gateway_wait "${ns}"
-}
+cpcl_gateway_apply() { gw_apply cpc "$1"; }
 
 # cpcl_gateway_present <ns> - any gateway object of this mode exists.
-cpcl_gateway_present() {
-    local ns="$1" name="${CONFLUENT_CPC_GATEWAY_NAME}"
-    if cf_is_operator_mode; then
-        [[ -n "$(oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" -o name --ignore-not-found 2>/dev/null)" ]] && return 0
-    fi
-    [[ -n "$(oc get deployment,service,configmap -n "${ns}" -l "${CPCL_COMPONENT_LABEL}" -o name 2>/dev/null)" ]]
-}
+cpcl_gateway_present() { gw_present cpc "$1"; }
 
 # cpcl_gateway_delete <ns> - the Gateway CR (operator) or the Deployment, Service and
 # ConfigMap (scripts, by label), then the license secret.
-cpcl_gateway_delete() {
-    local ns="$1" name="${CONFLUENT_CPC_GATEWAY_NAME}" secret="${CONFLUENT_CPC_GATEWAY_LICENSE_SECRET}"
-    if cf_is_operator_mode; then
-        print -r -- "  [1/3] Gateway/${name}"
-        cf_dry_run --ignore-errors oc delete "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" --ignore-not-found --wait=true
-    else
-        print -r -- "  [1/3] (scripts mode: no Gateway CR)"
-    fi
-    print -r -- "  [2/3] Deployment, Service, ConfigMap labelled ${CPCL_COMPONENT_LABEL}"
-    cf_dry_run --ignore-errors oc delete deployment,service,configmap -n "${ns}" -l "${CPCL_COMPONENT_LABEL}" --ignore-not-found --wait=true
-    print -r -- "  [3/3] secret/${secret}"
-    cf_dry_run --ignore-errors oc delete secret "${secret}" -n "${ns}" --ignore-not-found
-    return 0
-}
+cpcl_gateway_delete() { gw_delete cpc "$1"; }
 
 # cpcl_gateway_status <ns> - prints readiness and the /livez result; status 0 when ready.
-cpcl_gateway_status() {
-    local ns="$1" name="${CONFLUENT_CPC_GATEWAY_NAME}" port="${CONFLUENT_CPC_GATEWAY_ADMIN_PORT}"
-    local ready="" want="" phase="" ok=true rc=0
-    if cf_is_operator_mode; then
-        phase="$(oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" -o jsonpath='{.status.phase}' 2>/dev/null || true)"
-        if [[ -z "$(oc get "${CPCL_GATEWAY_RES}" "${name}" -n "${ns}" -o name --ignore-not-found 2>/dev/null)" ]]; then
-            printf '  %-18s %s\n' "gateway" "MISSING (Gateway CR ${name} not found)"
-            return 1
-        fi
-        printf '  %-18s %s\n' "Gateway CR" "phase=${phase:-none}"
-        [[ "${(U)phase}" == RUNNING ]] || ok=false
-    fi
-    if [[ -z "$(oc get deployment "${name}" -n "${ns}" -o name --ignore-not-found 2>/dev/null)" ]]; then
-        printf '  %-18s %s\n' "deployment" "MISSING (deployment ${name} not found)"
-        return 1
-    fi
-    ready="$(oc get deployment "${name}" -n "${ns}" -o jsonpath='{.status.readyReplicas}' 2>/dev/null || true)"
-    want="$(oc get deployment "${name}" -n "${ns}" -o jsonpath='{.spec.replicas}' 2>/dev/null || true)"
-    ready="${ready:-0}" want="${want:-0}"
-    if [[ "${ready}" == "${want}" && "${want}" != 0 ]]; then
-        printf '  %-18s %s\n' "replicas" "READY (${ready}/${want})"
-    else
-        printf '  %-18s %s\n' "replicas" "NOT READY (${ready}/${want})"
-        ok=false
-    fi
-    # /livez through the pod itself (no port-forward). The image may ship neither
-    # curl nor wget: rc 127 means "no client", and the pod Ready condition is used.
-    oc exec "deploy/${name}" -n "${ns}" -- sh -c \
-        "if command -v curl >/dev/null 2>&1; then curl -sf -o /dev/null http://localhost:${port}/livez; elif command -v wget >/dev/null 2>&1; then wget -q -O /dev/null http://localhost:${port}/livez; else exit 127; fi" \
-        >/dev/null 2>&1 || rc=$?
-    if (( rc == 0 )); then
-        printf '  %-18s %s\n' "/livez" "OK (http://localhost:${port}/livez inside the pod)"
-    elif (( rc == 127 )); then
-        local conds
-        conds="$(oc get pods -n "${ns}" -l "${CPCL_COMPONENT_LABEL}" \
-            -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{" "}{end}' 2>/dev/null || true)"
-        [[ -z "${conds}" ]] && conds="$(oc get pods -n "${ns}" -l "app=${name}" \
-            -o jsonpath='{range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{" "}{end}' 2>/dev/null || true)"
-        if [[ -n "${conds}" && "${conds}" != *False* ]]; then
-            printf '  %-18s %s\n' "/livez" "not probed (no curl/wget in the image) - pod Ready condition: True"
-        else
-            printf '  %-18s %s\n' "/livez" "not probed (no curl/wget in the image) - pod Ready condition: ${conds:-unknown}"
-            ok=false
-        fi
-    else
-        printf '  %-18s %s\n' "/livez" "FAILED (exec rc ${rc})"
-        ok=false
-    fi
-    ${ok}
-}
+cpcl_gateway_status() { gw_status cpc "$1"; }
 
 # cpcl_gateway_endpoints <ns> - "<internal> <external|->" bootstrap host:port.
-cpcl_gateway_endpoints() {
-    local ns="$1" name="${CONFLUENT_CPC_GATEWAY_NAME}" port="${CONFLUENT_CPC_GATEWAY_PORT}"
-    local internal="" external="" line svc type host np
-    if [[ -n "$(oc get service "${name}" -n "${ns}" -o name --ignore-not-found 2>/dev/null)" ]]; then
-        internal="${name}.${ns}.svc.cluster.local:${port}"
-    fi
-    # Every Service of the gateway (by label, or named after it): the first LoadBalancer
-    # ingress or NodePort of the bootstrap port is the external endpoint.
-    for line in ${(f)"$(oc get services -n "${ns}" \
-            -o jsonpath='{range .items[*]}{.metadata.name}{"|"}{.spec.type}{"|"}{.status.loadBalancer.ingress[0].hostname}{.status.loadBalancer.ingress[0].ip}{"|"}{.spec.ports[?(@.port=='"${port}"')].nodePort}{"\n"}{end}' 2>/dev/null || true)"}; do
-        svc="${line%%|*}"; line="${line#*|}"; type="${line%%|*}"; line="${line#*|}"; host="${line%%|*}"; np="${line#*|}"
-        [[ "${svc}" == "${name}"* ]] || continue
-        [[ -z "${internal}" && "${type}" == ClusterIP ]] && internal="${svc}.${ns}.svc.cluster.local:${port}"
-        if [[ -z "${external}" && "${type}" == LoadBalancer && -n "${host}" ]]; then external="${host}:${port}"; fi
-        if [[ -z "${external}" && "${type}" == NodePort && -n "${np}" ]]; then external="<any node address>:${np}"; fi
-    done
-    print -r -- "${internal:--} ${external:--}"
-}
+cpcl_gateway_endpoints() { gw_endpoints cpc "$1"; }
 
 # ------------------------------------------------------------------------------
 # Tenants (LogicalKafkaCluster, operator mode + Multi-Tenancy only)

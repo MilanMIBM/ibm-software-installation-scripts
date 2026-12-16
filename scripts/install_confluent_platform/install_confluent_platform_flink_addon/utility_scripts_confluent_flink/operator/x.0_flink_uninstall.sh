@@ -11,6 +11,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")" && pwd)"
 : "${ENV_TARGET:=confluent}"
 _b="${SCRIPT_DIR}"; while [[ "${_b}" != "/" && ! -f "${_b}/env_bootstrap.sh" ]]; do _b="$(dirname "${_b}")"; done; source "${_b}/env_bootstrap.sh"; unset _b
 source "${_CP4D_REPO_ROOT}/src/helpers/confluent_operator_helpers.sh"   # loads common, confluent, operator_install, version_resolver helpers
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh" ]] && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh"
 
 # ==============================================================================
 # Confluent Platform for Apache Flink (operator mode) - uninstall
@@ -339,6 +340,10 @@ else
             || echo "[WARN] Could not delete catalog ${FLINK_CATALOG}." >&2
     fi
     cf_dry_run --ignore-errors confluent flink secret delete "${FLINK_KAFKA_SECRET}" --url "${CMF_URL}" --force
+    # Flink AI add-on: its UDF artifact (only when configured).
+    if (( ${+functions[flink_ai_cmf_cleanup]} )) && flink_ai_configured; then
+        flink_ai_cmf_cleanup "${CMF_URL}" "${ENV_NAME}"
+    fi
     echo "  (tables and views in the default database of the environment's own catalog are not listable through"
     echo "   CMF REST; if step 4 reports HTTP 422, drop them with Flink SQL and re-run)"
     rm -rf "${_tmp}"
@@ -444,6 +449,12 @@ if _ns_exists "${NS}"; then
     else
         run oc delete deployment,service,route,configmap -n "${NS}" -l app.kubernetes.io/part-of=confluent-flink --ignore-not-found
         run oc delete secret "${FLINK_LICENSE_SECRET}" "${FLINK_S3_SECRET}" "${FLINK_AUTH_SECRET:-cmf-oauth}" -n "${NS}" --ignore-not-found
+        # Flink AI add-on: model servers, their NetworkPolicy and caches, the artifact bucket (only when configured).
+        if (( ${+functions[flink_ai_uninstall_cleanup]} )) && flink_ai_configured; then
+            _fai_args=()
+            ${KEEP_DATA} && _fai_args+=(--keep-data)
+            flink_ai_uninstall_cleanup "${NS}" "${_fai_args[@]}"
+        fi
         if ${KEEP_DATA}; then
             echo "[INFO] --keep-data: PVCs left in place."
         else

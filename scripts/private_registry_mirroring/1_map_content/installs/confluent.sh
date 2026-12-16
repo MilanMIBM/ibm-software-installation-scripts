@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Segment 1 hook: confluent (contract: _template.sh)
-#   images      per component, from confluent_vars.sh (defaults as in 1.1_confluent_install.sh)
+#   images      per component, from confluent_vars.sh (defaults as in 1.1_confluent_install.sh);
+#               opt-in add-on components: confluent-gateway, flink-sql-2-3, flink-ai-models, confluent-cli
 #   charts      the two Flink charts (HTTP repo FLINK_HELM_REPO_URL) + the images they render
 #   files       the upstream cert-manager manifest the Flink add-on applies
 #   connectors  Kafka Connect ZIPs resolved through the Confluent Hub API (as
@@ -20,6 +21,14 @@ CONTENT="${MIRROR_CONFLUENT_CONTENT:-}"
 [[ -n "${COMPS}" && -n "${CONTENT}" ]] || exit 0
 has() { preg_in_list "$1" "${CONTENT}"; }
 comp() { preg_in_list "$1" "${COMPS}"; }
+# The plain-CP gateway image as the add-on renders it (docker.io/ prefix for a short Docker Hub name).
+_confluent_gateway_image() {
+    local img="${CONFLUENT_GATEWAY_IMAGE:-$(vr_catalog confluent/gateway/gateway_image)}" first
+    first="${img%%/*}"
+    [[ "${img}" == */* && ( "${first}" == *.* || "${first}" == *:* || "${first}" == localhost ) ]] \
+        || img="docker.io/${img}"
+    print -r -- "${img}"
+}
 
 REG="${CONFLUENT_REGISTRY:-docker.io/confluentinc}"
 CPV="${CONFLUENT_VERSION:-}"
@@ -42,6 +51,12 @@ if has images; then
     comp keycloak   && preg_emit_image "${CONFLUENT_KEYCLOAK_IMAGE:-$(vr_catalog confluent/keycloak_image)}" keycloak
     comp flink-runtime && preg_emit_image "${FLINK_APPLICATION_IMAGE:-$(vr_catalog flink/application_image)}" flink-runtime
     comp flink-sql     && preg_emit_image "${FLINK_SQL_IMAGE:-$(vr_catalog flink/sql_image)}" flink-sql
+    # Wave-2 add-ons, opt-in only (no prefill adds them). The gateway source is docker.io-qualified
+    # exactly as confluent_cpc.py renders it, so the 3.x override lookup matches.
+    comp confluent-gateway && preg_emit_image "$(_confluent_gateway_image)" confluent-gateway
+    comp flink-sql-2-3     && preg_emit_image "$(vr_catalog flink/sql_image_2_3)" flink-sql-2-3
+    comp flink-ai-models   && preg_emit_image "${FLINK_AI_MODELS_IMAGE:-$(vr_catalog flink/ai_models_image)}" flink-ai-models
+    comp confluent-cli     && preg_emit_image "$(vr_catalog confluent/cli_image)" confluent-cli
 fi
 
 # Operator mode (docs/confluent-operator-mode.md). Channels and tags come from

@@ -155,20 +155,21 @@ cpc_normalize_metadata_version() {
     local -a match mbegin mend
     _cpc_trim "${1:-}"
     local v="${REPLY}"
-    if [[ "${v}" =~ '^([0-9]+)[._]([0-9]+)[-_]([Ii][Vv])([0-9]+)$' ]]; then
-        v="${match[1]}.${match[2]}-IV${match[4]}"
+    if [[ "${v}" =~ '^([0-9]+)[._]([0-9]+)[-_]([Ii][Vv])([0-9]+)([A-Za-z]*)$' ]]; then
+        v="${match[1]}.${match[2]}-IV${match[4]}${match[5]}"
     fi
     print -r -- "${v}"
 }
 
 # cpc_metadata_version_ok <v> - status 0 when <v> (major.minor-IVn, either
-# spelling) is >= 4.1-IV1, the Intelligent Replication minimum.
+# spelling, with an optional Confluent letter suffix such as 4.4-IV2A) is
+# >= 4.1-IV1, the Intelligent Replication minimum.
 cpc_metadata_version_ok() {
     local REPLY
     local -a match mbegin mend
     local v="$(cpc_normalize_metadata_version "${1:-}")"
-    [[ "${v}" =~ '^([0-9]+)\.([0-9]+)-IV([0-9]+)$' ]] || return 1
-    local -a have=("${match[@]}")
+    [[ "${v}" =~ '^([0-9]+)\.([0-9]+)-IV([0-9]+)[A-Za-z]*$' ]] || return 1
+    local -a have=("${match[1]}" "${match[2]}" "${match[3]}")
     [[ "${_CPC_METADATA_MIN}" =~ '^([0-9]+)\.([0-9]+)-IV([0-9]+)$' ]]
     local -a need=("${match[@]}")
     local i
@@ -190,7 +191,9 @@ _cpc_parse_features() {
         [[ "${line}" == *"FinalizedVersionLevel:"* ]] || continue
         rest="${line#*FinalizedVersionLevel:}"
         rest="${${rest##[[:space:]]#}%%[[:space:]]*}"
-        [[ -n "${rest}" ]] && cpc_normalize_metadata_version "${rest}"
+        # cp-server levels such as 4.4-IV2A are unknown to the Apache tool,
+        # which then prints "UNKNOWN 0": report nothing so the caller falls back.
+        [[ -n "${rest}" && "${rest}" != UNKNOWN ]] && cpc_normalize_metadata_version "${rest}"
         return 0
     done
     return 0
@@ -239,7 +242,19 @@ cpc_metadata_version() {
     out="$(oc exec "${pod}" -c "${container}" -n "${ns}" -- kafka-features \
         --bootstrap-server "localhost:${port}" "${cfg[@]}" describe 2>/dev/null || true)"
     (( ${#cfg} )) && oc exec "${pod}" -c "${container}" -n "${ns}" -- rm -f "${cfg_file}" >/dev/null 2>&1
-    print -r -- "${out}" | _cpc_parse_features
+    local v
+    v="$(print -r -- "${out}" | _cpc_parse_features)"
+    if [[ -z "${v}" ]]; then
+        # Fallback: the level the broker published at start-up, e.g.
+        # "... with metadata.version Optional[4.4-IV2A]."
+        local logline
+        logline="$(oc logs "${pod}" -c "${container}" -n "${ns}" 2>/dev/null \
+            | grep -o 'with metadata.version Optional\[[^]]*\]' | tail -1 || true)"
+        logline="${logline#*Optional\[}"
+        logline="${logline%\]}"
+        [[ -n "${logline}" ]] && v="$(cpc_normalize_metadata_version "${logline}")"
+    fi
+    [[ -n "${v}" ]] && print -r -- "${v}"
     return 0
 }
 

@@ -17,7 +17,7 @@
 # The ranges the scripts check against live in version_catalog.json
 # (confluent/operator/compat); update them there when a new CFK/CMF line appears.
 #
-# Last checked 2026-12-09 against the Confluent Helm index
+# Last checked 2026-12-16 (wave-2 add-on images) / 2026-12-09 against the Confluent Helm index
 # (packages.confluent.io/helm), Docker Hub and the certified-operators bundles.
 
 # ---- Both deploy modes ----------------------------------------------------------
@@ -53,8 +53,22 @@ flink:
   application_image: confluentinc/cp-flink:2.2.0-cp4   # JAR applications
   application_version: v2_2   # flinkVersion of application_image; CFK 3.4's FlinkApplication CRD accepts up to v2_2
   sql_version: v1_19          # flinkVersion of the flink_sql_image values above
+  # Flink 2.3 SQL compute pools (CMF 2.5.x ships the 2.3 compiler; needs cp-fko >= 1.16.1-cp1)
+  sql_image_2_3: confluentinc/cp-flink-sql:2.3-cmf2.5-cp3
+  sql_version_2_3: v2_3
+  # Flink AI time-series model server (AI_FORECAST / AI_DETECT_ANOMALIES; amd64 needs AVX2)
+  ai_models_image: confluentinc/cp-flink-models:1.0.0
+  # UDF jar holding AI_FORECAST + AI_DETECT_ANOMALIES (Maven coordinates on packages.confluent.io)
+  ai_functions_jar: io.confluent.flink:cp-flink-ai-detect-anomalies:1.0.0
+  # Confluent CLI image for in-cluster Jobs (confluent flink ... against CMF)
+  cli_image: confluentinc/confluent-cli:4.84.0
 
 # ---- Confluent Private Cloud add-on (promote_instance_to_confluent_private_cloud) -----
 private_cloud:
   # CPC Gateway; 1.4.x pairs with CFK 3.4 (the 3.3-style Gateway CR is incompatible)
   gateway_image: confluentinc/cpc-gateway:1.4.0
+
+# ---- Confluent Gateway on plain Confluent Platform (install_confluent_gateway_addon) -----
+gateway:
+  # Same build as cpc-gateway; Gateway add-on license or trial mode (max 4 routes)
+  gateway_image: confluentinc/confluent-gateway:1.4.0

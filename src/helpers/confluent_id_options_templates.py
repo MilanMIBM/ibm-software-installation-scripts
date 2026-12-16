@@ -667,3 +667,268 @@ def without_scram(mechanisms):
     """Comma list without SCRAM-* entries; PLAIN when nothing is left (operator mode, SASL impl plain)."""
     kept = [m.strip() for m in str(mechanisms or "").split(",") if m.strip() and not m.strip().upper().startswith("SCRAM-")]
     return ",".join(kept) or "PLAIN"
+
+
+# ------------------------------------------------------------------------------
+# Confluent add-ons wave 2: Tiered Storage, Gateway on plain CP, Flink AI
+# ------------------------------------------------------------------------------
+# Plan: .claude/plans/confluent-addons-wave2/README.md §2.1, §3.1, §5.1, §6. Each is a
+# static block at the end of confluent_vars.sh, written only when its checkbox is ticked
+# (Flink AI: only together with the Flink add-on); each add-on's 0_*_prepare_template_config.sh
+# repeats these defaults.
+
+# obc = ODF NooBaa ObjectBucketClaim created by the add-on; existing = user-supplied S3
+confluent_addon_bucket_source_options = ["obc", "existing"]
+
+# ---- Tiered Storage (install_confluent_tiered_storage_addon, §2.1) -------------
+# Switches (each set by a dedicated widget)
+default_confluent_tier_switches = [
+    {"key": "CONFLUENT_TIER_ENABLED", "value": "true"},
+    {"key": "CONFLUENT_TIER_CHAIN", "value": "true"},
+]
+
+# Bucket: obc fills CONFLUENT_TIER_S3_BUCKET / _ENDPOINT / _REGION (1.1_tier_bucket.sh)
+default_confluent_tier_bucket = [
+    {"key": "CONFLUENT_TIER_BUCKET_SOURCE", "value": confluent_addon_bucket_source_options[0]},
+    {"key": "CONFLUENT_TIER_OBC_NAME", "value": "confluent-tiered-storage"},
+    {"key": "CONFLUENT_TIER_OBC_STORAGE_CLASS", "value": "openshift-storage.noobaa.io"},
+    {"key": "CONFLUENT_TIER_S3_BUCKET", "value": ""},
+    # empty = AWS (existing); obc: http://s3.openshift-storage.svc:80
+    {"key": "CONFLUENT_TIER_S3_ENDPOINT", "value": ""},
+    {"key": "CONFLUENT_TIER_S3_REGION", "value": "us-east-1"},  # must be non-empty
+]
+
+# Advanced S3 / broker settings (edited in a key/value list)
+default_confluent_tier_s3_options = [
+    {"key": "CONFLUENT_TIER_S3_PREFIX", "value": ""},
+    {"key": "CONFLUENT_TIER_S3_FORCE_PATH_STYLE", "value": "true"},
+    {"key": "CONFLUENT_TIER_S3_SSE_ALGORITHM", "value": "none"},  # none | AES256 | aws:kms
+]
+
+# existing source only (secret)
+default_confluent_tier_keys = [
+    {"key": "CONFLUENT_TIER_S3_ACCESS_KEY", "value": ""},
+    {"key": "CONFLUENT_TIER_S3_SECRET_KEY", "value": ""},
+]
+
+default_confluent_tier_broker = [
+    # derived Secret, key s3-credentials.properties
+    {"key": "CONFLUENT_TIER_CREDENTIALS_SECRET", "value": "confluent-tier-s3-credentials"},
+    # confluent.tier.enable: false (default) = opt-in per topic; true = every new non-compacted topic incl. Confluent
+    # internal topics (live: that burst OOM-killed the NooBaa pv-pool pod)
+    {"key": "CONFLUENT_TIER_ENABLE_DEFAULT", "value": "false"},
+    {"key": "CONFLUENT_TIER_HOTSET_MS", "value": "86400000"},
+    # empty = min(3, broker replicas)
+    {"key": "CONFLUENT_TIER_METADATA_RF", "value": ""},
+]
+
+# Every Tiered Storage variable with its default, in the order of the contract's §2.1 table
+default_confluent_tiered_storage = (
+    default_confluent_tier_switches
+    + default_confluent_tier_bucket
+    + default_confluent_tier_s3_options
+    + default_confluent_tier_keys
+    + default_confluent_tier_broker
+)
+confluent_tier_var_order = [r["key"] for r in default_confluent_tiered_storage]
+
+confluent_tier_block_begin = "# >>> confluent tiered storage (added by install_confluent_tiered_storage_addon) >>>"
+confluent_tier_block_end = "# <<< confluent tiered storage (added by install_confluent_tiered_storage_addon) <<<"
+
+# ---- Confluent Gateway on plain CP (install_confluent_gateway_addon, §3.1) -----
+# internal = ClusterIP (same choices as the CPC gateway)
+confluent_gateway_expose_options = list(confluent_cpc_gateway_expose_options)
+
+default_confluent_gateway_switches = [
+    {"key": "CONFLUENT_GATEWAY_ENABLED", "value": "true"},
+    {"key": "CONFLUENT_GATEWAY_CHAIN", "value": "true"},
+]
+
+# IMAGE ... INIT_IMAGE (LICENSE_KEY and EXPOSE are set by dedicated widgets)
+default_confluent_gateway = [
+    {
+        "key": "CONFLUENT_GATEWAY_IMAGE",
+        "value": catalog_value("confluent/gateway/gateway_image", "confluentinc/confluent-gateway:1.4.0"),
+    },
+    # Gateway add-on key; empty = CONFLUENT_LICENSE_KEY; both empty = trial (max 4 routes)
+    {"key": "CONFLUENT_GATEWAY_LICENSE_KEY", "value": ""},
+    # distinct from the CPC default confluent-gateway: both may coexist
+    {"key": "CONFLUENT_GATEWAY_NAME", "value": "cp-gateway"},
+    {"key": "CONFLUENT_GATEWAY_REPLICAS", "value": "3"},
+    {"key": "CONFLUENT_GATEWAY_CPU_REQUEST", "value": "2"},
+    {"key": "CONFLUENT_GATEWAY_CPU_LIMIT", "value": "4"},
+    {"key": "CONFLUENT_GATEWAY_MEM_REQUEST", "value": "4Gi"},
+    {"key": "CONFLUENT_GATEWAY_MEM_LIMIT", "value": "8Gi"},
+    {"key": "CONFLUENT_GATEWAY_PORT", "value": "19092"},
+    {"key": "CONFLUENT_GATEWAY_ADMIN_PORT", "value": "9190"},
+    {"key": "CONFLUENT_GATEWAY_EXPOSE", "value": confluent_gateway_expose_options[0]},
+    {"key": "CONFLUENT_GATEWAY_LICENSE_SECRET", "value": "confluent-gateway-cp-licenses"},
+    # operator mode; empty = the CFK init image the platform uses
+    {"key": "CONFLUENT_GATEWAY_INIT_IMAGE", "value": ""},
+]
+
+# Every Gateway variable with its default, in the order of the contract's §3.1 table
+default_confluent_gateway_cp = default_confluent_gateway_switches + default_confluent_gateway
+confluent_gateway_var_order = [r["key"] for r in default_confluent_gateway_cp]
+
+confluent_gateway_block_begin = "# >>> confluent gateway (added by install_confluent_gateway_addon) >>>"
+confluent_gateway_block_end = "# <<< confluent gateway (added by install_confluent_gateway_addon) <<<"
+
+# ---- Flink AI (install_confluent_platform_flink_addon/flink_ai_addon, §5.1) ----
+flink_ai_model_options = ["ttm", "flowstate", "patchtst"]
+
+default_flink_ai_switches = [
+    {"key": "FLINK_AI_ENABLED", "value": "true"},
+    {"key": "FLINK_AI_CHAIN", "value": "true"},
+    # Flink 2.3 SHARED pool for the AI statements
+    {"key": "FLINK_AI_COMPUTE_POOL", "value": "cp-pool-ai"},
+    # comma list of ttm,flowstate,patchtst (one model server each)
+    {"key": "FLINK_AI_MODELS", "value": flink_ai_model_options[0]},
+]
+
+# Model servers (edited in a key/value list; FLINK_AI_MODEL_CACHE_SIZE has its own widget)
+default_flink_ai_model_servers = [
+    {"key": "FLINK_AI_MODELS_IMAGE", "value": ""},  # empty = version catalog flink/ai_models_image
+    {"key": "FLINK_AI_MODEL_REPLICAS", "value": "1"},
+    {"key": "FLINK_AI_MODEL_CPU_REQUEST", "value": "1"},
+    {"key": "FLINK_AI_MODEL_CPU_LIMIT", "value": "4"},
+    {"key": "FLINK_AI_MODEL_MEM_REQUEST", "value": "1Gi"},
+    {"key": "FLINK_AI_MODEL_MEM_LIMIT", "value": "3Gi"},
+    # PVC per model (Hugging Face cache); "" = emptyDir
+    {"key": "FLINK_AI_MODEL_CACHE_SIZE", "value": "5Gi"},
+    {"key": "FLINK_AI_MODEL_CACHE_STORAGE_CLASS", "value": ""},  # empty = cluster default
+]
+
+# AI_FORECAST / AI_DETECT_ANOMALIES functions (CMF artifact)
+default_flink_ai_functions = [
+    {"key": "FLINK_AI_FUNCTIONS", "value": "true"},
+    {"key": "FLINK_AI_FUNCTIONS_JAR", "value": ""},  # Maven coords; empty = catalog flink/ai_functions_jar
+    {"key": "FLINK_AI_FUNCTIONS_JAR_FILE", "value": ""},  # local jar (air-gap) instead of downloading
+    {"key": "FLINK_AI_ARTIFACT_NAME", "value": "ai-functions.jar"},
+]
+
+# CMF artifact storage (obc fills bucket/endpoint)
+default_flink_ai_artifacts = [
+    {"key": "FLINK_AI_ARTIFACTS_BUCKET_SOURCE", "value": confluent_addon_bucket_source_options[0]},
+    {"key": "FLINK_AI_ARTIFACTS_OBC_NAME", "value": "cmf-artifacts"},
+    {"key": "FLINK_AI_ARTIFACTS_S3_BUCKET", "value": ""},
+    {"key": "FLINK_AI_ARTIFACTS_S3_ENDPOINT", "value": ""},
+    {"key": "FLINK_AI_ARTIFACTS_S3_ACCESS_KEY", "value": ""},  # existing only (secret)
+    {"key": "FLINK_AI_ARTIFACTS_S3_SECRET_KEY", "value": ""},  # existing only (secret)
+    # empty = the OBC secret (obc) or cmf-artifacts-s3 (existing, created from the keys)
+    {"key": "FLINK_AI_ARTIFACTS_SECRET", "value": ""},
+]
+
+default_flink_ai_cmf = [
+    {"key": "FLINK_AI_COMPILE_WORKERS", "value": "1"},  # cmf.statementService.workers.count
+    # model servers accept only the Flink namespace
+    {"key": "FLINK_AI_NETWORK_POLICY", "value": "true"},
+]
+
+# LLM inference (CREATE MODEL / ML_PREDICT); every field is set by a dedicated widget
+default_flink_ai_llm = [
+    {"key": "FLINK_AI_LLM_ENABLED", "value": "false"},
+    # comma list of http(s) base URLs -> cmf.sql.models.allowedEndpoints
+    {"key": "FLINK_AI_LLM_ALLOWED_ENDPOINTS", "value": ""},
+    {"key": "FLINK_AI_LLM_MODEL_NAME", "value": ""},  # optional seed model created by enable
+    {"key": "FLINK_AI_LLM_ENDPOINT", "value": ""},  # full URL ending chat/completions or embeddings
+    {"key": "FLINK_AI_LLM_MODEL", "value": ""},
+    {"key": "FLINK_AI_LLM_API_KEY", "value": ""},  # secret (may be a dummy)
+    {"key": "FLINK_AI_LLM_SYSTEM_PROMPT", "value": ""},
+]
+
+# Every Flink AI variable with its default, in the order of the contract's §5.1 table
+default_flink_ai = (
+    default_flink_ai_switches
+    + default_flink_ai_model_servers
+    + default_flink_ai_functions
+    + default_flink_ai_artifacts
+    + default_flink_ai_cmf
+    + default_flink_ai_llm
+)
+flink_ai_var_order = [r["key"] for r in default_flink_ai]
+
+flink_ai_block_begin = "# >>> confluent flink ai (added by flink_ai_addon) >>>"
+flink_ai_block_end = "# <<< confluent flink ai (added by flink_ai_addon) <<<"
+
+# Names of variables that hold secrets (contract §0); the checks see them only as <VAR>_present
+_ADDON_SECRET_SUFFIXES = ("_KEY", "_PASSWORD")
+
+
+class PresenceFlag(str):
+    """'true' / 'false' that is also falsy when 'false' (checks may compare or test truthiness)."""
+
+    def __bool__(self):
+        return self == "true"
+
+
+def addon_check_inputs(values):
+    """Copy of ``values`` for an add-on ``check``: each secret var becomes ``<VAR>_present``."""
+    out = {}
+    for key, value in (values or {}).items():
+        if key.endswith(_ADDON_SECRET_SUFFIXES):
+            out[f"{key}_present"] = PresenceFlag("true" if str(value or "").strip() else "false")
+        else:
+            out[key] = value
+    return out
+
+
+def _addon_findings(loader, values):
+    """Notebook warning lines from an add-on module's ``check(values)``.
+
+    The module may return [(level, message)] (level "error" | "warn") or the CPC-style
+    {"errors": [...], "warnings": [...]}; errors come out as "Error: ...". [] when the
+    module (or its check) is not importable yet, so the notebook still runs.
+    """
+    try:
+        check = loader()
+    except (ImportError, AttributeError):
+        return []
+    if not callable(check):
+        return []
+    result = check(addon_check_inputs(values))
+    if isinstance(result, dict):
+        return [f"Error: {e}" for e in result.get("errors", [])] + list(result.get("warnings", []))
+    lines = []
+    for item in result or []:
+        level, message = item if isinstance(item, (tuple, list)) else ("warn", item)
+        lines.append(f"Error: {message}" if str(level).lower().startswith("err") else str(message))
+    return lines
+
+
+def _module_attr(module, attr):
+    # imported on use: the add-on modules are optional (missing = no findings)
+    import importlib
+
+    return getattr(importlib.import_module(f"src.helpers.{module}"), attr)
+
+
+def _tier_check():
+    return _module_attr("confluent_tiered_storage", "check")
+
+
+def _gateway_cp_check():
+    # G's module choice (contract §6): a confluent_gateway module, else confluent_cpc.check_gateway_cp
+    try:
+        return _module_attr("confluent_gateway", "check")
+    except (ImportError, AttributeError):
+        return _module_attr("confluent_cpc", "check_gateway_cp")
+
+
+def _flink_ai_check():
+    return _module_attr("confluent_flink_ai", "check")
+
+
+def tier_check_findings(values):
+    """Tiered Storage findings (confluent_tiered_storage.check); secrets only as <VAR>_present."""
+    return _addon_findings(_tier_check, values)
+
+
+def gateway_cp_check_findings(values):
+    """Plain-CP Gateway findings (confluent_gateway.check or confluent_cpc.check_gateway_cp)."""
+    return _addon_findings(_gateway_cp_check, values)
+
+
+def flink_ai_check_findings(values):
+    """Flink AI findings (confluent_flink_ai.check); secrets only as <VAR>_present."""
+    return _addon_findings(_flink_ai_check, values)

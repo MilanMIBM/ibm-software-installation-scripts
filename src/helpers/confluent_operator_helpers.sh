@@ -55,6 +55,8 @@ source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
 source "${_CFO_DIR}/version_resolver.sh"
 # Confluent Private Cloud add-on (optional, no side effects on source). Missing helper = CPC off.
 [[ -f "${_CFO_DIR}/confluent_cpc_helpers.sh" ]] && source "${_CFO_DIR}/confluent_cpc_helpers.sh"
+# Tiered Storage add-on (optional, no side effects on source). Missing helper = add-on off.
+[[ -f "${_CFO_DIR}/confluent_tiered_storage_helpers.sh" ]] && source "${_CFO_DIR}/confluent_tiered_storage_helpers.sh"
 
 # -----------------------------------------------------------------------------
 # Constants (contract 3.2, 2.6, 9.1, 9.2)
@@ -1574,6 +1576,10 @@ cfo_live_json() {
                    --external-tls-present "$(_cfo_secret_present "${ns}" "${CONFLUENT_EXTERNAL_TLS_SECRET:-confluent-kafka-tls}")"
                    --ca-pair-present "$(_cfo_secret_present "${ns}" "${CFO_CA_PAIR_SECRET}")")
             [[ -f "${CONFLUENT_CONNECT_STATE_FILE}" ]] && args+=(--connect-state "${CONFLUENT_CONNECT_STATE_FILE}")
+            # Tiered Storage: only when enabled, so the live object is unchanged without the add-on.
+            if (( ${+functions[tier_enabled]} )) && tier_enabled; then
+                tier_secret_present "${ns}" && args+=(--tier-secret-present true) || args+=(--tier-secret-present false)
+            fi
             _cfo_choice "${CONFLUENT_OPERATOR_IMAGE_SOURCE:-}" tags tags csv
             if [[ "${REPLY}" == csv ]]; then
                 local csvname
@@ -1628,6 +1634,14 @@ cfo_render() {
                 CFO_LICENSE_CHECKSUM="$(h_sha256 "${tmp}/license.sum")"
                 rm -f "${tmp}/license.sum"
             fi
+        fi
+        # Tiered Storage: the sha256 of the S3 credentials Secret's data becomes a Kafka pod-template annotation,
+        # so a credentials change rolls the brokers. Unset when the add-on is off or the Secret is missing.
+        local CFO_TIER_CREDS_CHECKSUM
+        unset CFO_TIER_CREDS_CHECKSUM
+        if (( ${+functions[tier_enabled]} )) && tier_enabled; then
+            local _tsum; _tsum="$(tier_creds_checksum "${PROJECT_CONFLUENT_SERVER:-}")"
+            [[ -n "${_tsum}" ]] && CFO_TIER_CREDS_CHECKSUM="${_tsum}"
         fi
         _cfo_with_vars ${(f)names} CFO_OWNER_ID -- cfo_python "${render}" input-from-env --live "${tmp}/live.json" \
             > "${tmp}/input.json" || return 1

@@ -38,6 +38,7 @@ def _():
 
     from src.helpers import confluent_operator_config
     from src.helpers.confluent_id_options_templates import (
+        confluent_addon_bucket_source_options,
         confluent_auth_mode_records,
         confluent_component_toggle_records,
         confluent_connector_management_options,
@@ -45,6 +46,8 @@ def _():
         confluent_cpc_var_order,
         confluent_deploy_mode_records,
         confluent_external_sasl_mechanism_options,
+        confluent_gateway_expose_options,
+        confluent_gateway_var_order,
         confluent_internal_sasl_mechanism_options,
         confluent_mds_user_store_records,
         confluent_operator_approval_options,
@@ -56,6 +59,7 @@ def _():
         confluent_sasl_protocol_records,
         confluent_size_presets,
         confluent_size_records,
+        confluent_tier_var_order,
         cpc_check_findings,
         default_confluent_component_toggles,
         default_confluent_cpc_gateway,
@@ -65,6 +69,8 @@ def _():
         default_confluent_deploy_mode,
         default_confluent_external_access,
         default_confluent_external_sasl_mechanisms,
+        default_confluent_gateway,
+        default_confluent_gateway_switches,
         default_confluent_images,
         default_confluent_internal_sasl_mechanisms,
         default_confluent_ldap,
@@ -76,7 +82,18 @@ def _():
         default_confluent_sasl,
         default_confluent_size,
         default_confluent_storage,
+        default_confluent_tier_broker,
+        default_confluent_tier_bucket,
+        default_confluent_tier_keys,
+        default_confluent_tier_s3_options,
+        default_confluent_tier_switches,
         default_confluent_web_ui_auth,
+        default_flink_ai_artifacts,
+        default_flink_ai_cmf,
+        default_flink_ai_functions,
+        default_flink_ai_llm,
+        default_flink_ai_model_servers,
+        default_flink_ai_switches,
         default_flink_cert_manager,
         default_flink_cmf_endpoint,
         default_flink_helm,
@@ -86,13 +103,18 @@ def _():
         default_flink_operator_olm,
         default_flink_project_and_storage,
         default_flink_state,
+        flink_ai_check_findings,
+        flink_ai_model_options,
+        flink_ai_var_order,
         flink_cmf_resource_mode_options,
         flink_operator_mode_overrides,
         flink_operator_source_options,
         flink_size_presets,
         flink_state_backend_records,
+        gateway_cp_check_findings,
         operator_mode_overrides,
         records_with_overrides,
+        tier_check_findings,
         without_scram,
     )
     from src.helpers.jinja2_template_rendering_helpers import (
@@ -101,6 +123,7 @@ def _():
     from src.helpers.marimo_sortablekv import sortable_kv
 
     return (
+        confluent_addon_bucket_source_options,
         confluent_auth_mode_records,
         confluent_component_toggle_records,
         confluent_connector_management_options,
@@ -108,6 +131,8 @@ def _():
         confluent_cpc_var_order,
         confluent_deploy_mode_records,
         confluent_external_sasl_mechanism_options,
+        confluent_gateway_expose_options,
+        confluent_gateway_var_order,
         confluent_internal_sasl_mechanism_options,
         confluent_mds_user_store_records,
         confluent_operator_approval_options,
@@ -120,6 +145,7 @@ def _():
         confluent_sasl_protocol_records,
         confluent_size_presets,
         confluent_size_records,
+        confluent_tier_var_order,
         cpc_check_findings,
         default_confluent_component_toggles,
         default_confluent_cpc_gateway,
@@ -129,6 +155,8 @@ def _():
         default_confluent_deploy_mode,
         default_confluent_external_access,
         default_confluent_external_sasl_mechanisms,
+        default_confluent_gateway,
+        default_confluent_gateway_switches,
         default_confluent_images,
         default_confluent_internal_sasl_mechanisms,
         default_confluent_ldap,
@@ -140,7 +168,18 @@ def _():
         default_confluent_sasl,
         default_confluent_size,
         default_confluent_storage,
+        default_confluent_tier_broker,
+        default_confluent_tier_bucket,
+        default_confluent_tier_keys,
+        default_confluent_tier_s3_options,
+        default_confluent_tier_switches,
         default_confluent_web_ui_auth,
+        default_flink_ai_artifacts,
+        default_flink_ai_cmf,
+        default_flink_ai_functions,
+        default_flink_ai_llm,
+        default_flink_ai_model_servers,
+        default_flink_ai_switches,
         default_flink_cert_manager,
         default_flink_cmf_endpoint,
         default_flink_helm,
@@ -150,15 +189,20 @@ def _():
         default_flink_operator_olm,
         default_flink_project_and_storage,
         default_flink_state,
+        flink_ai_check_findings,
+        flink_ai_model_options,
+        flink_ai_var_order,
         flink_cmf_resource_mode_options,
         flink_operator_mode_overrides,
         flink_operator_source_options,
         flink_size_presets,
         flink_state_backend_records,
+        gateway_cp_check_findings,
         operator_mode_overrides,
         records_with_overrides,
         render_template_from_environment,
         sortable_kv,
+        tier_check_findings,
         without_scram,
     )
 
@@ -225,6 +269,42 @@ def _():
         "CONFLUENT_CPC_TENANTS",
         "CONFLUENT_CPC_GATEWAY_ENABLED",
         "CONFLUENT_CPC_GATEWAY_EXPOSE",
+        # Add-ons wave 2 (plan: .claude/plans/confluent-addons-wave2/README.md §6)
+        "CONFLUENT_TIER_ENABLED",
+        "CONFLUENT_TIER_CHAIN",
+        "CONFLUENT_TIER_BUCKET_SOURCE",
+        "CONFLUENT_TIER_OBC_NAME",
+        "CONFLUENT_TIER_OBC_STORAGE_CLASS",
+        "CONFLUENT_TIER_S3_BUCKET",
+        "CONFLUENT_TIER_S3_ENDPOINT",
+        "CONFLUENT_TIER_S3_REGION",
+        "CONFLUENT_TIER_S3_ACCESS_KEY",
+        "CONFLUENT_TIER_S3_SECRET_KEY",
+        "CONFLUENT_TIER_ENABLE_DEFAULT",
+        "CONFLUENT_TIER_HOTSET_MS",
+        "CONFLUENT_GATEWAY_ENABLED",
+        "CONFLUENT_GATEWAY_CHAIN",
+        "CONFLUENT_GATEWAY_LICENSE_KEY",
+        "CONFLUENT_GATEWAY_EXPOSE",
+        "FLINK_AI_ENABLED",
+        "FLINK_AI_CHAIN",
+        "FLINK_AI_COMPUTE_POOL",
+        "FLINK_AI_MODELS",
+        "FLINK_AI_MODEL_CACHE_SIZE",
+        "FLINK_AI_ARTIFACTS_BUCKET_SOURCE",
+        "FLINK_AI_ARTIFACTS_S3_BUCKET",
+        "FLINK_AI_ARTIFACTS_S3_ENDPOINT",
+        "FLINK_AI_ARTIFACTS_S3_ACCESS_KEY",
+        "FLINK_AI_ARTIFACTS_S3_SECRET_KEY",
+        "FLINK_AI_COMPILE_WORKERS",
+        "FLINK_AI_NETWORK_POLICY",
+        "FLINK_AI_LLM_ENABLED",
+        "FLINK_AI_LLM_ALLOWED_ENDPOINTS",
+        "FLINK_AI_LLM_MODEL_NAME",
+        "FLINK_AI_LLM_ENDPOINT",
+        "FLINK_AI_LLM_MODEL",
+        "FLINK_AI_LLM_API_KEY",
+        "FLINK_AI_LLM_SYSTEM_PROMPT",
     }
     return (widget_controlled_keys,)
 
@@ -392,6 +472,41 @@ def _():
         "cpc_tenants": "**Tenants to create** *(name:ingressBps:egressBps:maxPartitions[:admin-user], comma-separated; empty = none)*:",
         "cpc_gateway": "Deploy the **Private Cloud Gateway**?",
         "cpc_gateway_expose": "**Gateway exposure** *(internal = ClusterIP)*:",
+        "include_tier": "Add **Tiered Storage** *(ODF / S3)*",
+        "tier_chain": "Run the **Tiered Storage** steps in the full platform installer?",
+        "tier_bucket_source": "**Bucket source** *(obc = ODF NooBaa ObjectBucketClaim created by the add-on; existing = your S3 bucket)*:",
+        "tier_obc_name": "**ObjectBucketClaim name** *(Kafka namespace)*:",
+        "tier_obc_storage_class": "**ObjectBucketClaim storage class:**",
+        "tier_s3_bucket": "**S3 bucket:**",
+        "tier_s3_endpoint": "**S3 endpoint URL** *(empty = AWS)*:",
+        "tier_s3_region": "**S3 region** *(must not be empty)*:",
+        "tier_s3_access_key": "**S3 access key:**",
+        "tier_s3_secret_key": "**S3 secret key:**",
+        "tier_enable_default": "Tier **all new topics** by default *(off = opt-in per topic, recommended; on also tiers Confluent internal topics and can OOM-kill the NooBaa backing store)*",
+        "tier_hotset_ms": "**Local hotset** *(ms, confluent.tier.local.hotset.ms)*:",
+        "include_gateway_cp": "Add **Confluent Gateway** *(plain CP, no CPC)*",
+        "gateway_cp_chain": "Run the **Gateway** step in the full platform installer?",
+        "gateway_cp_license_key": "**Gateway license key** *(empty = the Confluent license key above; both empty = trial, max 4 routes)*:",
+        "gateway_cp_expose": "**Gateway exposure** *(internal = ClusterIP)*:",
+        "include_flink_ai": "Add **Flink AI** *(time-series AI functions and LLM models; needs the Flink addon)*",
+        "flink_ai_chain": "Run the **Flink AI** step in the full Flink installer?",
+        "flink_ai_models": "**Time-series model servers:**",
+        "flink_ai_compute_pool": "**AI compute pool name** *(Flink 2.3)*:",
+        "flink_ai_compile_workers": "**CMF statement compile workers:**",
+        "flink_ai_cache_size": "**Model cache PVC size** *(empty = emptyDir)*:",
+        "flink_ai_bucket_source": "**CMF artifact bucket source** *(obc = ODF NooBaa ObjectBucketClaim; existing = your S3 bucket)*:",
+        "flink_ai_s3_bucket": "**Artifact S3 bucket:**",
+        "flink_ai_s3_endpoint": "**Artifact S3 endpoint URL:**",
+        "flink_ai_s3_access_key": "**Artifact S3 access key:**",
+        "flink_ai_s3_secret_key": "**Artifact S3 secret key:**",
+        "flink_ai_network_policy": "Allow model-server traffic **only from the Flink namespace** (NetworkPolicy)",
+        "flink_ai_llm": "Enable **LLM inference** *(CREATE MODEL / ML_PREDICT)*",
+        "flink_ai_llm_endpoint": "**LLM endpoint** *(full URL ending chat/completions or embeddings)*:",
+        "flink_ai_llm_model": "**Provider model id:**",
+        "flink_ai_llm_model_name": "**Seed model name** *(created by enable; empty = none)*:",
+        "flink_ai_llm_allowed_endpoints": "**Allowed endpoints** *(comma-separated http(s) base URLs)*:",
+        "flink_ai_llm_api_key": "**LLM API key** *(a dummy works for unauthenticated endpoints)*:",
+        "flink_ai_llm_system_prompt": "**System prompt** *(optional)*:",
     }
     return (widget_labels,)
 
@@ -660,6 +775,7 @@ def _(
 
 @app.cell
 def _(
+    flink_ai_section,
     flink_cert_manager_records,
     flink_cmf_endpoint_records,
     flink_cmf_resource_mode_select,
@@ -721,6 +837,7 @@ def _(
                         justify="space-around",
                     ),
                     *_olm_items,
+                    flink_ai_section,
                 ],
                 gap=1,
             )
@@ -791,6 +908,199 @@ def _(
         [mo.hstack([include_cpc_checkbox], justify="center"), _cpc_accordion], gap=1
     )
     return
+
+
+@app.cell
+def _(
+    include_tier_checkbox,
+    tier_bucket_source_select,
+    tier_chain_switch,
+    tier_enable_default_switch,
+    tier_hotset_ms_input,
+    tier_obc_name_input,
+    tier_obc_storage_class_input,
+    tier_records,
+    tier_s3_access_key_input,
+    tier_s3_bucket_input,
+    tier_s3_endpoint_input,
+    tier_s3_region_input,
+    tier_s3_secret_key_input,
+    widget_width,
+):
+    # Tiered Storage (contract §2, §6): the accordion only appears once the checkbox is selected
+    _tier_bucket_items = (
+        [
+            mo.hstack(
+                [tier_obc_name_input, tier_obc_storage_class_input],
+                justify="start",
+                gap=2,
+            )
+        ]
+        if tier_bucket_source_select.value == "obc"
+        else [
+            mo.hstack(
+                [tier_s3_bucket_input, tier_s3_endpoint_input, tier_s3_region_input],
+                justify="start",
+                gap=2,
+            ),
+            mo.hstack(
+                [tier_s3_access_key_input, tier_s3_secret_key_input],
+                justify="start",
+                gap=2,
+            ),
+        ]
+    )
+    _tier_accordion = ""
+    if include_tier_checkbox.value:
+        _tier_accordion = mo.accordion(
+            items={
+                "*Tiered Storage (ODF / S3)* ***(optional)***": mo.vstack(
+                    [
+                        tier_chain_switch,
+                        tier_bucket_source_select.style({"width": widget_width}),
+                        *_tier_bucket_items,
+                        tier_enable_default_switch,
+                        tier_hotset_ms_input,
+                        tier_records,
+                    ],
+                    gap=1,
+                )
+            },
+            multiple=True,
+        )
+    mo.vstack(
+        [mo.hstack([include_tier_checkbox], justify="center"), _tier_accordion], gap=1
+    )
+    return
+
+
+@app.cell
+def _(
+    gateway_cp_chain_checkbox,
+    gateway_cp_expose_select,
+    gateway_cp_license_key_input,
+    gateway_cp_records,
+    include_gateway_cp_checkbox,
+    widget_width,
+):
+    # Confluent Gateway on plain CP (contract §3, §6)
+    _gateway_cp_accordion = ""
+    if include_gateway_cp_checkbox.value:
+        _gateway_cp_accordion = mo.accordion(
+            items={
+                "*Confluent Gateway (plain CP)* ***(optional)***": mo.vstack(
+                    [
+                        gateway_cp_chain_checkbox,
+                        gateway_cp_license_key_input,
+                        gateway_cp_expose_select.style({"width": widget_width}),
+                        gateway_cp_records,
+                    ],
+                    gap=1,
+                )
+            },
+            multiple=True,
+        )
+    mo.vstack(
+        [
+            mo.hstack([include_gateway_cp_checkbox], justify="center"),
+            _gateway_cp_accordion,
+        ],
+        gap=1,
+    )
+    return
+
+
+@app.cell
+def _(
+    flink_ai_bucket_source_select,
+    flink_ai_cache_size_input,
+    flink_ai_chain_checkbox,
+    flink_ai_compile_workers_input,
+    flink_ai_compute_pool_input,
+    flink_ai_llm_allowed_endpoints_input,
+    flink_ai_llm_api_key_input,
+    flink_ai_llm_endpoint_input,
+    flink_ai_llm_model_input,
+    flink_ai_llm_model_name_input,
+    flink_ai_llm_switch,
+    flink_ai_llm_system_prompt_input,
+    flink_ai_models_multiselect,
+    flink_ai_network_policy_switch,
+    flink_ai_records,
+    flink_ai_s3_access_key_input,
+    flink_ai_s3_bucket_input,
+    flink_ai_s3_endpoint_input,
+    flink_ai_s3_secret_key_input,
+    include_flink_ai_checkbox,
+    widget_width,
+):
+    # Flink AI (contract §5, §6): shown inside the Flink accordion; its sub-accordion only
+    # appears once the checkbox is selected
+    _ai_bucket_items = (
+        []
+        if flink_ai_bucket_source_select.value == "obc"
+        else [
+            mo.hstack(
+                [flink_ai_s3_bucket_input, flink_ai_s3_endpoint_input],
+                justify="start",
+                gap=2,
+            ),
+            mo.hstack(
+                [flink_ai_s3_access_key_input, flink_ai_s3_secret_key_input],
+                justify="start",
+                gap=2,
+            ),
+        ]
+    )
+    _ai_llm_items = (
+        [
+            mo.hstack(
+                [flink_ai_llm_endpoint_input, flink_ai_llm_model_input],
+                justify="start",
+                gap=2,
+            ),
+            mo.hstack(
+                [flink_ai_llm_model_name_input, flink_ai_llm_api_key_input],
+                justify="start",
+                gap=2,
+            ),
+            flink_ai_llm_allowed_endpoints_input,
+            flink_ai_llm_system_prompt_input,
+        ]
+        if flink_ai_llm_switch.value
+        else []
+    )
+    _ai_accordion = ""
+    if include_flink_ai_checkbox.value:
+        _ai_accordion = mo.accordion(
+            items={
+                "*Flink AI* ***(optional)***": mo.vstack(
+                    [
+                        flink_ai_chain_checkbox,
+                        flink_ai_models_multiselect.style({"width": widget_width}),
+                        mo.hstack(
+                            [
+                                flink_ai_compute_pool_input,
+                                flink_ai_compile_workers_input,
+                                flink_ai_cache_size_input,
+                            ],
+                            justify="start",
+                            gap=2,
+                        ),
+                        flink_ai_bucket_source_select.style({"width": widget_width}),
+                        *_ai_bucket_items,
+                        flink_ai_network_policy_switch,
+                        flink_ai_records,
+                        flink_ai_llm_switch,
+                        *_ai_llm_items,
+                    ],
+                    gap=1,
+                )
+            },
+            multiple=True,
+        )
+    flink_ai_section = mo.vstack([include_flink_ai_checkbox, _ai_accordion], gap=1)
+    return (flink_ai_section,)
 
 
 @app.cell
@@ -1184,6 +1494,395 @@ def _(confluent_cpc_gateway_expose_options, cpc_widget_defaults, widget_labels):
 
 
 @app.cell
+def _(widget_labels):
+    include_tier_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("include_tier"), value=False
+    )
+    return (include_tier_checkbox,)
+
+
+@app.cell
+def _(widget_labels):
+    include_gateway_cp_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("include_gateway_cp"), value=False
+    )
+    return (include_gateway_cp_checkbox,)
+
+
+@app.cell
+def _(widget_labels):
+    include_flink_ai_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("include_flink_ai"), value=False
+    )
+    return (include_flink_ai_checkbox,)
+
+
+@app.cell
+def _(
+    default_confluent_gateway,
+    default_confluent_gateway_switches,
+    default_confluent_tier_broker,
+    default_confluent_tier_bucket,
+    default_confluent_tier_keys,
+    default_confluent_tier_switches,
+    default_flink_ai_artifacts,
+    default_flink_ai_cmf,
+    default_flink_ai_llm,
+    default_flink_ai_model_servers,
+    default_flink_ai_switches,
+):
+    # Add-ons wave 2 widget defaults, from confluent_id_options_templates.py
+    tier_widget_defaults = records_to_dict(
+        default_confluent_tier_switches
+        + default_confluent_tier_bucket
+        + default_confluent_tier_keys
+        + default_confluent_tier_broker
+    )
+    gateway_cp_widget_defaults = records_to_dict(
+        default_confluent_gateway_switches + default_confluent_gateway
+    )
+    flink_ai_widget_defaults = records_to_dict(
+        default_flink_ai_switches
+        + default_flink_ai_model_servers
+        + default_flink_ai_artifacts
+        + default_flink_ai_cmf
+        + default_flink_ai_llm
+    )
+    return flink_ai_widget_defaults, gateway_cp_widget_defaults, tier_widget_defaults
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_chain_switch = mo.ui.switch(
+        label=widget_labels.get("tier_chain"),
+        value=tier_widget_defaults["CONFLUENT_TIER_CHAIN"] == "true",
+    )
+    return (tier_chain_switch,)
+
+
+@app.cell
+def _(confluent_addon_bucket_source_options, tier_widget_defaults, widget_labels):
+    tier_bucket_source_select = mo.ui.dropdown(
+        label=widget_labels.get("tier_bucket_source"),
+        options=confluent_addon_bucket_source_options,
+        value=tier_widget_defaults["CONFLUENT_TIER_BUCKET_SOURCE"],
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (tier_bucket_source_select,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_obc_name_input = mo.ui.text(
+        label=widget_labels.get("tier_obc_name"),
+        value=tier_widget_defaults["CONFLUENT_TIER_OBC_NAME"],
+        full_width=False,
+    )
+    return (tier_obc_name_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_obc_storage_class_input = mo.ui.text(
+        label=widget_labels.get("tier_obc_storage_class"),
+        value=tier_widget_defaults["CONFLUENT_TIER_OBC_STORAGE_CLASS"],
+        full_width=False,
+    )
+    return (tier_obc_storage_class_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_s3_bucket_input = mo.ui.text(
+        label=widget_labels.get("tier_s3_bucket"),
+        value=tier_widget_defaults["CONFLUENT_TIER_S3_BUCKET"],
+        full_width=False,
+    )
+    return (tier_s3_bucket_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_s3_endpoint_input = mo.ui.text(
+        label=widget_labels.get("tier_s3_endpoint"),
+        value=tier_widget_defaults["CONFLUENT_TIER_S3_ENDPOINT"],
+        full_width=False,
+    )
+    return (tier_s3_endpoint_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_s3_region_input = mo.ui.text(
+        label=widget_labels.get("tier_s3_region"),
+        value=tier_widget_defaults["CONFLUENT_TIER_S3_REGION"],
+        full_width=False,
+    )
+    return (tier_s3_region_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_s3_access_key_input = mo.ui.text(
+        label=widget_labels.get("tier_s3_access_key"),
+        value=tier_widget_defaults["CONFLUENT_TIER_S3_ACCESS_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (tier_s3_access_key_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_s3_secret_key_input = mo.ui.text(
+        label=widget_labels.get("tier_s3_secret_key"),
+        value=tier_widget_defaults["CONFLUENT_TIER_S3_SECRET_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (tier_s3_secret_key_input,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_enable_default_switch = mo.ui.switch(
+        label=widget_labels.get("tier_enable_default"),
+        value=tier_widget_defaults["CONFLUENT_TIER_ENABLE_DEFAULT"] == "true",
+    )
+    return (tier_enable_default_switch,)
+
+
+@app.cell
+def _(tier_widget_defaults, widget_labels):
+    tier_hotset_ms_input = mo.ui.text(
+        label=widget_labels.get("tier_hotset_ms"),
+        value=tier_widget_defaults["CONFLUENT_TIER_HOTSET_MS"],
+        full_width=False,
+    )
+    return (tier_hotset_ms_input,)
+
+
+@app.cell
+def _(gateway_cp_widget_defaults, widget_labels):
+    gateway_cp_chain_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("gateway_cp_chain"),
+        value=gateway_cp_widget_defaults["CONFLUENT_GATEWAY_CHAIN"] == "true",
+    )
+    return (gateway_cp_chain_checkbox,)
+
+
+@app.cell
+def _(gateway_cp_widget_defaults, widget_labels):
+    gateway_cp_license_key_input = mo.ui.text(
+        label=widget_labels.get("gateway_cp_license_key"),
+        value=gateway_cp_widget_defaults["CONFLUENT_GATEWAY_LICENSE_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (gateway_cp_license_key_input,)
+
+
+@app.cell
+def _(confluent_gateway_expose_options, gateway_cp_widget_defaults, widget_labels):
+    gateway_cp_expose_select = mo.ui.dropdown(
+        label=widget_labels.get("gateway_cp_expose"),
+        options=confluent_gateway_expose_options,
+        value=gateway_cp_widget_defaults["CONFLUENT_GATEWAY_EXPOSE"],
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (gateway_cp_expose_select,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_chain_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("flink_ai_chain"),
+        value=flink_ai_widget_defaults["FLINK_AI_CHAIN"] == "true",
+    )
+    return (flink_ai_chain_checkbox,)
+
+
+@app.cell
+def _(flink_ai_model_options, flink_ai_widget_defaults, widget_labels):
+    flink_ai_models_multiselect = mo.ui.multiselect(
+        label=widget_labels.get("flink_ai_models"),
+        options=flink_ai_model_options,
+        value=[
+            m.strip()
+            for m in flink_ai_widget_defaults["FLINK_AI_MODELS"].split(",")
+            if m.strip()
+        ],
+        full_width=True,
+    )
+    return (flink_ai_models_multiselect,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_compute_pool_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_compute_pool"),
+        value=flink_ai_widget_defaults["FLINK_AI_COMPUTE_POOL"],
+        full_width=False,
+    )
+    return (flink_ai_compute_pool_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_compile_workers_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_compile_workers"),
+        value=flink_ai_widget_defaults["FLINK_AI_COMPILE_WORKERS"],
+        full_width=False,
+    )
+    return (flink_ai_compile_workers_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_cache_size_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_cache_size"),
+        value=flink_ai_widget_defaults["FLINK_AI_MODEL_CACHE_SIZE"],
+        full_width=False,
+    )
+    return (flink_ai_cache_size_input,)
+
+
+@app.cell
+def _(confluent_addon_bucket_source_options, flink_ai_widget_defaults, widget_labels):
+    flink_ai_bucket_source_select = mo.ui.dropdown(
+        label=widget_labels.get("flink_ai_bucket_source"),
+        options=confluent_addon_bucket_source_options,
+        value=flink_ai_widget_defaults["FLINK_AI_ARTIFACTS_BUCKET_SOURCE"],
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (flink_ai_bucket_source_select,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_s3_bucket_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_s3_bucket"),
+        value=flink_ai_widget_defaults["FLINK_AI_ARTIFACTS_S3_BUCKET"],
+        full_width=False,
+    )
+    return (flink_ai_s3_bucket_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_s3_endpoint_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_s3_endpoint"),
+        value=flink_ai_widget_defaults["FLINK_AI_ARTIFACTS_S3_ENDPOINT"],
+        full_width=False,
+    )
+    return (flink_ai_s3_endpoint_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_s3_access_key_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_s3_access_key"),
+        value=flink_ai_widget_defaults["FLINK_AI_ARTIFACTS_S3_ACCESS_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (flink_ai_s3_access_key_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_s3_secret_key_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_s3_secret_key"),
+        value=flink_ai_widget_defaults["FLINK_AI_ARTIFACTS_S3_SECRET_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (flink_ai_s3_secret_key_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_network_policy_switch = mo.ui.switch(
+        label=widget_labels.get("flink_ai_network_policy"),
+        value=flink_ai_widget_defaults["FLINK_AI_NETWORK_POLICY"] == "true",
+    )
+    return (flink_ai_network_policy_switch,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_switch = mo.ui.switch(
+        label=widget_labels.get("flink_ai_llm"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_ENABLED"] == "true",
+    )
+    return (flink_ai_llm_switch,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_endpoint_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_endpoint"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_ENDPOINT"],
+        full_width=True,
+    )
+    return (flink_ai_llm_endpoint_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_model_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_model"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_MODEL"],
+        full_width=False,
+    )
+    return (flink_ai_llm_model_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_model_name_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_model_name"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_MODEL_NAME"],
+        full_width=False,
+    )
+    return (flink_ai_llm_model_name_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_allowed_endpoints_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_allowed_endpoints"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_ALLOWED_ENDPOINTS"],
+        full_width=True,
+    )
+    return (flink_ai_llm_allowed_endpoints_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_api_key_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_api_key"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_API_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (flink_ai_llm_api_key_input,)
+
+
+@app.cell
+def _(flink_ai_widget_defaults, widget_labels):
+    flink_ai_llm_system_prompt_input = mo.ui.text(
+        label=widget_labels.get("flink_ai_llm_system_prompt"),
+        value=flink_ai_widget_defaults["FLINK_AI_LLM_SYSTEM_PROMPT"],
+        full_width=True,
+    )
+    return (flink_ai_llm_system_prompt_input,)
+
+
+@app.cell
 def _(default_confluent_images, widget_labels):
     confluent_version_input = mo.ui.text(
         label=widget_labels.get("confluent_version"),
@@ -1540,6 +2239,46 @@ def _(
         default_confluent_cpc_gateway,
     )
     return cpc_gateway_records, cpc_ir_tuning_records
+
+
+@app.cell
+def _(
+    default_confluent_gateway,
+    default_confluent_tier_broker,
+    default_confluent_tier_s3_options,
+    default_flink_ai_artifacts,
+    default_flink_ai_cmf,
+    default_flink_ai_functions,
+    default_flink_ai_model_servers,
+    sortable_kv,
+    widget_controlled_keys,
+):
+    def _kv(label, records):
+        return sortable_kv(
+            label=label,
+            value=without_keys(records, widget_controlled_keys),
+            addable=False,
+            removable=False,
+            editable=True,
+            movable=False,
+        )
+
+    tier_records = _kv(
+        "Tiered Storage S3 / broker settings (empty metadata RF = min(3, brokers); SSE: none | AES256 | aws:kms):",
+        default_confluent_tier_s3_options + default_confluent_tier_broker,
+    )
+    gateway_cp_records = _kv(
+        "Confluent Gateway (brokers get ports bootstrap+1..+N; empty init image = the platform's CFK init image):",
+        default_confluent_gateway,
+    )
+    flink_ai_records = _kv(
+        "Flink AI model servers, functions and artifact storage (empty image / jar = version catalog):",
+        default_flink_ai_model_servers
+        + default_flink_ai_functions
+        + default_flink_ai_artifacts
+        + default_flink_ai_cmf,
+    )
+    return flink_ai_records, gateway_cp_records, tier_records
 
 
 @app.cell
@@ -1972,6 +2711,219 @@ def _(
 
 @app.cell
 def _(
+    confluent_tier_var_order,
+    default_confluent_tier_broker,
+    default_confluent_tier_bucket,
+    default_confluent_tier_keys,
+    default_confluent_tier_s3_options,
+    default_confluent_tier_switches,
+    tier_bucket_source_select,
+    tier_chain_switch,
+    tier_enable_default_switch,
+    tier_hotset_ms_input,
+    tier_obc_name_input,
+    tier_obc_storage_class_input,
+    tier_records,
+    tier_s3_access_key_input,
+    tier_s3_bucket_input,
+    tier_s3_endpoint_input,
+    tier_s3_region_input,
+    tier_s3_secret_key_input,
+):
+    # Tiered Storage block (rendered only when include_tier_checkbox is ticked). obc: the
+    # bucket, endpoint and region are filled by 1.1_tier_bucket.sh, the keys come from the
+    # OBC secret, so the existing-bucket fields are written empty.
+    _existing = tier_bucket_source_select.value == "existing"
+    _tier_values = {
+        **ordered_values(
+            default_confluent_tier_switches,
+            overrides={
+                "CONFLUENT_TIER_ENABLED": "true",
+                "CONFLUENT_TIER_CHAIN": bool_str(tier_chain_switch.value),
+            },
+        ),
+        **ordered_values(
+            default_confluent_tier_bucket,
+            overrides={
+                "CONFLUENT_TIER_BUCKET_SOURCE": tier_bucket_source_select.value,
+                "CONFLUENT_TIER_OBC_NAME": tier_obc_name_input.value.strip(),
+                "CONFLUENT_TIER_OBC_STORAGE_CLASS": tier_obc_storage_class_input.value.strip(),
+                **(
+                    {
+                        "CONFLUENT_TIER_S3_BUCKET": tier_s3_bucket_input.value.strip(),
+                        "CONFLUENT_TIER_S3_ENDPOINT": tier_s3_endpoint_input.value.strip(),
+                        "CONFLUENT_TIER_S3_REGION": tier_s3_region_input.value.strip(),
+                    }
+                    if _existing
+                    else {}
+                ),
+            },
+        ),
+        **ordered_values(default_confluent_tier_s3_options, tier_records),
+        **ordered_values(
+            default_confluent_tier_keys,
+            overrides={
+                "CONFLUENT_TIER_S3_ACCESS_KEY": tier_s3_access_key_input.value if _existing else "",
+                "CONFLUENT_TIER_S3_SECRET_KEY": tier_s3_secret_key_input.value if _existing else "",
+            },
+        ),
+        **ordered_values(
+            default_confluent_tier_broker,
+            tier_records,
+            {
+                "CONFLUENT_TIER_ENABLE_DEFAULT": bool_str(tier_enable_default_switch.value),
+                "CONFLUENT_TIER_HOTSET_MS": tier_hotset_ms_input.value.strip(),
+            },
+        ),
+    }
+    # Same order as the contract's §2.1 table (and the tier generator)
+    confluent_tier_values = {k: _tier_values[k] for k in confluent_tier_var_order}
+    return (confluent_tier_values,)
+
+
+@app.cell
+def _(
+    confluent_gateway_var_order,
+    default_confluent_gateway,
+    default_confluent_gateway_switches,
+    gateway_cp_chain_checkbox,
+    gateway_cp_expose_select,
+    gateway_cp_license_key_input,
+    gateway_cp_records,
+):
+    # Confluent Gateway on plain CP block (rendered only when include_gateway_cp_checkbox is ticked)
+    _gateway_cp_values = {
+        **ordered_values(
+            default_confluent_gateway_switches,
+            overrides={
+                "CONFLUENT_GATEWAY_ENABLED": "true",
+                "CONFLUENT_GATEWAY_CHAIN": bool_str(gateway_cp_chain_checkbox.value),
+            },
+        ),
+        **ordered_values(
+            default_confluent_gateway,
+            gateway_cp_records,
+            {
+                "CONFLUENT_GATEWAY_LICENSE_KEY": gateway_cp_license_key_input.value,
+                "CONFLUENT_GATEWAY_EXPOSE": gateway_cp_expose_select.value,
+            },
+        ),
+    }
+    # Same order as the contract's §3.1 table (and the gateway generator)
+    confluent_gateway_cp_values = {
+        k: _gateway_cp_values[k] for k in confluent_gateway_var_order
+    }
+    return (confluent_gateway_cp_values,)
+
+
+@app.cell
+def _(
+    default_flink_ai_artifacts,
+    default_flink_ai_cmf,
+    default_flink_ai_functions,
+    default_flink_ai_llm,
+    default_flink_ai_model_servers,
+    default_flink_ai_switches,
+    flink_ai_bucket_source_select,
+    flink_ai_cache_size_input,
+    flink_ai_chain_checkbox,
+    flink_ai_compile_workers_input,
+    flink_ai_compute_pool_input,
+    flink_ai_llm_allowed_endpoints_input,
+    flink_ai_llm_api_key_input,
+    flink_ai_llm_endpoint_input,
+    flink_ai_llm_model_input,
+    flink_ai_llm_model_name_input,
+    flink_ai_llm_switch,
+    flink_ai_llm_system_prompt_input,
+    flink_ai_model_options,
+    flink_ai_models_multiselect,
+    flink_ai_network_policy_switch,
+    flink_ai_records,
+    flink_ai_s3_access_key_input,
+    flink_ai_s3_bucket_input,
+    flink_ai_s3_endpoint_input,
+    flink_ai_s3_secret_key_input,
+    flink_ai_var_order,
+):
+    # Flink AI block (rendered only when the Flink addon and include_flink_ai_checkbox are
+    # ticked). obc: bucket and endpoint are filled by 1.1_flink_ai_enable.sh, so the
+    # existing-bucket fields are written empty; LLM fields only with the LLM switch on.
+    _ai_existing = flink_ai_bucket_source_select.value == "existing"
+    _llm = bool(flink_ai_llm_switch.value)
+    _picked = flink_ai_models_multiselect.value
+    if isinstance(_picked, str):  # a comma list (headless runs)
+        _picked = [m.strip() for m in _picked.split(",")]
+    _models = [m for m in flink_ai_model_options if m in _picked]
+    _ai_values = {
+        **ordered_values(
+            default_flink_ai_switches,
+            overrides={
+                "FLINK_AI_ENABLED": "true",
+                "FLINK_AI_CHAIN": bool_str(flink_ai_chain_checkbox.value),
+                "FLINK_AI_COMPUTE_POOL": flink_ai_compute_pool_input.value.strip(),
+                "FLINK_AI_MODELS": ",".join(_models),
+            },
+        ),
+        **ordered_values(
+            default_flink_ai_model_servers,
+            flink_ai_records,
+            {"FLINK_AI_MODEL_CACHE_SIZE": flink_ai_cache_size_input.value.strip()},
+        ),
+        **ordered_values(default_flink_ai_functions, flink_ai_records),
+        **ordered_values(
+            default_flink_ai_artifacts,
+            flink_ai_records,
+            {
+                "FLINK_AI_ARTIFACTS_BUCKET_SOURCE": flink_ai_bucket_source_select.value,
+                "FLINK_AI_ARTIFACTS_S3_BUCKET": (
+                    flink_ai_s3_bucket_input.value.strip() if _ai_existing else ""
+                ),
+                "FLINK_AI_ARTIFACTS_S3_ENDPOINT": (
+                    flink_ai_s3_endpoint_input.value.strip() if _ai_existing else ""
+                ),
+                "FLINK_AI_ARTIFACTS_S3_ACCESS_KEY": (
+                    flink_ai_s3_access_key_input.value if _ai_existing else ""
+                ),
+                "FLINK_AI_ARTIFACTS_S3_SECRET_KEY": (
+                    flink_ai_s3_secret_key_input.value if _ai_existing else ""
+                ),
+            },
+        ),
+        **ordered_values(
+            default_flink_ai_cmf,
+            flink_ai_records,
+            {
+                "FLINK_AI_COMPILE_WORKERS": flink_ai_compile_workers_input.value.strip(),
+                "FLINK_AI_NETWORK_POLICY": bool_str(flink_ai_network_policy_switch.value),
+            },
+        ),
+        **ordered_values(
+            default_flink_ai_llm,
+            overrides={
+                "FLINK_AI_LLM_ENABLED": bool_str(_llm),
+                "FLINK_AI_LLM_ALLOWED_ENDPOINTS": (
+                    flink_ai_llm_allowed_endpoints_input.value.strip() if _llm else ""
+                ),
+                "FLINK_AI_LLM_MODEL_NAME": (
+                    flink_ai_llm_model_name_input.value.strip() if _llm else ""
+                ),
+                "FLINK_AI_LLM_ENDPOINT": flink_ai_llm_endpoint_input.value.strip() if _llm else "",
+                "FLINK_AI_LLM_MODEL": flink_ai_llm_model_input.value.strip() if _llm else "",
+                "FLINK_AI_LLM_API_KEY": flink_ai_llm_api_key_input.value if _llm else "",
+                "FLINK_AI_LLM_SYSTEM_PROMPT": (
+                    flink_ai_llm_system_prompt_input.value if _llm else ""
+                ),
+            },
+        ),
+    }
+    # Same order as the contract's §5.1 table (and the Flink AI generator)
+    flink_ai_values = {k: _ai_values[k] for k in flink_ai_var_order}
+    return (flink_ai_values,)
+
+
+@app.cell
+def _(
     cluster_id_input,
     confluent_component_toggles,
     confluent_deploy_mode,
@@ -1981,23 +2933,34 @@ def _(
     confluent_operator,
     confluent_operator_config,
     confluent_operator_sizing,
+    confluent_gateway_cp_values,
     confluent_private_cloud,
     confluent_sasl,
     confluent_sizing,
+    confluent_tier_values,
     confluent_web_ui_auth,
     cpc_check_findings,
     cpc_license_key_input,
     cpc_mt_checkbox,
     external_kafka_enabled_checkbox,
     external_sasl_mechanisms_select,
+    flink_ai_check_findings,
+    flink_ai_values,
+    flink_cmf_endpoint,
+    flink_cmf_resource_mode,
     flink_helm,
     flink_images,
+    flink_naming,
     flink_operator_olm,
     flink_operator_source,
     flink_sizing,
     flink_state,
+    gateway_cp_check_findings,
     include_cpc_checkbox,
+    include_flink_ai_checkbox,
     include_flink_checkbox,
+    include_gateway_cp_checkbox,
+    include_tier_checkbox,
     internal_sasl_mechanisms_select,
     license_key_input,
     mds_enabled_checkbox,
@@ -2006,6 +2969,7 @@ def _(
     sasl_enabled_checkbox,
     sasl_mechanism_select,
     sasl_protocol_select,
+    tier_check_findings,
 ):
     # Flag combinations the install scripts reject
     _warnings = []
@@ -2121,6 +3085,50 @@ def _(
             license_present=bool(license_key_input.value),
             cpc_license_present=bool(cpc_license_key_input.value),
         )
+
+    # Add-ons wave 2: each add-on module's check(values) (the same rules as its preflight);
+    # secret values go in only as <VAR>_present flags (addon_check_inputs).
+    _platform_inputs = {
+        "CONFLUENT_DEPLOY_MODE": confluent_deploy_mode,
+        "PROJECT_CONFLUENT_SERVER": project_confluent_server_input.value,
+        **confluent_images,
+        **confluent_sasl,
+        **confluent_mds,
+        **confluent_external_access,
+        **confluent_sizing,
+        "CONFLUENT_LICENSE_KEY": license_key_input.value,
+    }
+    if include_tier_checkbox.value:
+        _warnings += tier_check_findings({**_platform_inputs, **confluent_tier_values})
+    if include_gateway_cp_checkbox.value:
+        _warnings += gateway_cp_check_findings(
+            {
+                **_platform_inputs,
+                **(confluent_private_cloud if include_cpc_checkbox.value else {}),
+                **confluent_gateway_cp_values,
+            }
+        )
+    if include_flink_ai_checkbox.value:
+        if not include_flink_checkbox.value:
+            _warnings.append(
+                "Flink AI needs the Confluent Platform for Apache Flink addon: tick it, or the "
+                "Flink AI block is not written."
+            )
+        else:
+            _warnings += flink_ai_check_findings(
+                {
+                    **_platform_inputs,
+                    "FLINK_OPERATOR_SOURCE": flink_operator_source,
+                    "FLINK_CMF_RESOURCE_MODE": flink_cmf_resource_mode,
+                    **flink_sizing,
+                    **flink_helm,
+                    **flink_images,
+                    **flink_cmf_endpoint,
+                    **flink_naming,
+                    **flink_operator_olm,
+                    **flink_ai_values,
+                }
+            )
 
     security_warnings = (
         mo.callout(mo.md("\n".join(f"- {w}" for w in _warnings)), kind="warn")

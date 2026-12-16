@@ -145,6 +145,16 @@ if [[ -z "${_ir_source}" ]]; then
         _ir_source="StatefulSet env (broker not queried)"
     fi
 fi
+# The config can say true while the broker refused it at start-up (live itz-bqahlr,
+# CP 8.4.1 on an Enterprise trial): "Intelligent replication requires a Confluent
+# Private Cloud (CPC) license. Disabling intelligent replication." - check the
+# whole log of the current container, not just the tail.
+# (count, not grep -q: under pipefail an early grep exit fails the pipeline)
+_ir_refused="$(oc logs "${_pod}" "${_cargs[@]}" -n "${NS}" 2>/dev/null | grep -c 'Disabling intelligent replication' || true)"
+if [[ "${_ir_effective}" == true && "${_ir_refused:-0}" != 0 ]]; then
+    _ir_effective=false
+    _ir_source="${_ir_source}; the broker disabled it at start-up: no CPC license"
+fi
 printf '  %-18s %s\n' "requested" "${_ir_want}" "effective" "${_ir_effective:-unknown} - ${_ir_source}"
 if ${_ir_want} && [[ "${_ir_effective}" != true ]]; then
     echo "  [WARN] Intelligent Replication is requested but not active (license entitlement? metadata.version >= 4_1_IV1? broker roll done?)."

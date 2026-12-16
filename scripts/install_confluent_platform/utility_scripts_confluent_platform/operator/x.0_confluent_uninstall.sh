@@ -277,6 +277,20 @@ if ! ${KEEP_STATEFUL} && (( ${+functions[cpc_configured]} )) && cpc_configured; 
         -n "${NS}" --ignore-not-found
     unset _cpc_res
 fi
+# Confluent Gateway add-on on plain CP (only when confluent_vars.sh holds its block): its Gateway CR and license
+# secret go before Kafka too; a reinstall keeps them.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_gateway_helpers.sh"
+if ! ${KEEP_STATEFUL} && (( ${+functions[gw_configured]} )) && gw_configured; then
+    echo "[INFO] Confluent Gateway: removing $(gw_var cp NAME) before the platform."
+    if [[ -z "$(oc get crd gateways.platform.confluent.io -o name --ignore-not-found 2>/dev/null || true)" ]]; then
+        echo "  gateways.platform.confluent.io: CRD not installed - nothing to delete."
+    else
+        cf_dry_run --ignore-errors oc delete gateways.platform.confluent.io "$(gw_var cp NAME)" \
+            -n "${NS}" --ignore-not-found --wait=true --timeout="${T_COMPONENT}s"
+    fi
+    cf_dry_run --ignore-errors oc delete secret "$(gw_var cp LICENSE_SECRET)" -n "${NS}" --ignore-not-found
+fi
 
 # ------------------------------------------------------------------------------
 _group "[2/7]" "Application resources" "${T_COMPONENT}" ${=_groups[1]}
@@ -382,6 +396,20 @@ elif ! cfo_namespace_deletable "${NS}"; then
 fi
 if [[ -n "${_keep_reason}" ]]; then
     echo "[INFO] Keeping namespace ${NS}: ${_keep_reason}."
+    # Tiered Storage add-on (only when its helper is present and configured): the bucket holds the tiered part
+    # of the topic data, so it goes with --delete-data only; a deleted namespace takes the claim with it.
+    [[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh" ]] \
+        && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_tiered_storage_helpers.sh"
+    if (( ${+functions[tier_configured]} )) && (( ${+functions[tier_uninstall_cleanup]} )) && tier_configured; then
+        if ${KEEP_DATA}; then
+            echo "[INFO] Keep data: the tiered-storage bucket claim and its credentials secret are kept (tiered topic data)."
+        elif [[ "${DRY_RUN}" == true ]]; then
+            echo "  [DRY-RUN] tier_uninstall_cleanup ${NS} (tiered-storage credentials secret + ObjectBucketClaim)"
+        else
+            echo "[INFO] Deleting the tiered-storage credentials secret and bucket claim..."
+            tier_uninstall_cleanup "${NS}" || echo "[WARN] Tiered-storage cleanup failed - check the ObjectBucketClaim in ${NS}." >&2
+        fi
+    fi
 else
     echo "[INFO] Deleting project '${NS}'..."
     cf_dry_run oc delete namespace "${NS}" --wait=false || { echo "[ERROR] Deleting namespace ${NS} failed." >&2; exit 1; }

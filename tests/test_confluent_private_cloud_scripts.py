@@ -304,3 +304,18 @@ def test_promote_dry_run_in_scripts_mode_changes_nothing(run, tree):
     assert "scripts-mode 1.1 has no --dry-run" in r.stdout
     assert "02-deployment-confluent-gateway.yaml" in r.stdout
     assert not r.writes
+
+
+def test_status_reports_ir_refused_without_a_cpc_license(run):
+    # Live itz-bqahlr (CP 8.4.1, Enterprise trial): the effective config says true but every broker logged
+    # "Intelligent replication requires a Confluent Private Cloud (CPC) license. Disabling intelligent replication."
+    refused = ("[ERROR] ... [BrokerServer id=1] Intelligent replication requires a Confluent Private Cloud (CPC) "
+               "license. Disabling intelligent replication.")
+    responses = [
+        {"tool": "oc", "match": r"kafka-configs .*--describe", "stdout": "  confluent.intelligent.replication.enable=true sensitive=false\n"},
+        {"tool": "oc", "match": r"^logs broker-0", "stdout": refused + "\n"},
+    ]
+    r = run(f"{P}/1.2_cpc_status.sh", extra_vars='\nexport CONFLUENT_DEPLOY_MODE="scripts"\n', responses=responses)
+    assert "the broker disabled it at start-up: no CPC license" in r.stdout, r.stdout + r.stderr
+    assert "Intelligent Replication is requested but not active" in r.stdout
+    assert r.returncode == 1 and not r.writes

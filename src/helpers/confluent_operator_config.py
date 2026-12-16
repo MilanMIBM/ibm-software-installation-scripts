@@ -32,6 +32,14 @@ except ImportError:
     sys.path.insert(0, HERE)
     from version_catalog import catalog_value
     import legacy_version_resolution as _legacy
+# Tiered Storage add-on rules (.claude/plans/confluent-addons-wave2 §2); a missing module = add-on rules skipped.
+try:
+    from . import confluent_tiered_storage as _tier
+except ImportError:
+    try:
+        import confluent_tiered_storage as _tier
+    except ImportError:  # pragma: no cover - the module ships with this one
+        _tier = None
 
 PKG_CFK = "confluent-for-kubernetes"
 PKG_FKO = "cp-fko"
@@ -116,6 +124,13 @@ ALLOWED_VARS = frozenset({
     "CONFLUENT_PRIVATE_CLOUD_ENABLED", "CONFLUENT_CPC_INTELLIGENT_REPLICATION", "CONFLUENT_CPC_IR_PUSH_MAX_THREADS",
     "CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER", "CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES",
     "CONFLUENT_CPC_MULTI_TENANCY", "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES", "CONFLUENT_BROKER_REPLICAS",
+    # Tiered Storage add-on (.claude/plans/confluent-addons-wave2 §2); checked only when CONFLUENT_TIER_ENABLED=true.
+    # Never CONFLUENT_TIER_S3_ACCESS_KEY / CONFLUENT_TIER_S3_SECRET_KEY (secrets).
+    "CONFLUENT_TIER_ENABLED", "CONFLUENT_TIER_CHAIN", "CONFLUENT_TIER_BUCKET_SOURCE", "CONFLUENT_TIER_OBC_NAME",
+    "CONFLUENT_TIER_OBC_STORAGE_CLASS", "CONFLUENT_TIER_S3_BUCKET", "CONFLUENT_TIER_S3_ENDPOINT",
+    "CONFLUENT_TIER_S3_REGION", "CONFLUENT_TIER_S3_PREFIX", "CONFLUENT_TIER_S3_FORCE_PATH_STYLE",
+    "CONFLUENT_TIER_S3_SSE_ALGORITHM", "CONFLUENT_TIER_CREDENTIALS_SECRET", "CONFLUENT_TIER_ENABLE_DEFAULT",
+    "CONFLUENT_TIER_HOTSET_MS", "CONFLUENT_TIER_METADATA_RF",
 })
 
 SCRAM_LINKS = (
@@ -497,6 +512,9 @@ def _check_platform(values, errors, warnings, info, license_present, catalog):
     cpc_errors, cpc_warnings = cpc_platform_rules(values)
     errors.extend(cpc_errors)
     warnings.extend(cpc_warnings)
+    tier_errors, tier_warnings = tier_platform_rules(values)
+    errors.extend(tier_errors)
+    warnings.extend(tier_warnings)
 
 
 CPC_MT_ROUTE_WARNING = ("Confluent Private Cloud Multi-Tenancy: Confluent documents external LogicalKafkaCluster "
@@ -539,6 +557,15 @@ def cpc_platform_rules(values):
             errors.append(f"CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_BROKER_REPLICAS >= 3 (got {replicas})")
         warnings.append(CPC_MT_ROUTE_WARNING)
     return errors, warnings
+
+
+def tier_platform_rules(values):
+    """(errors, warnings) of the Tiered Storage settings in operator mode; ([], []) when CONFLUENT_TIER_ENABLED is
+    not true. Same messages as the renderer (both come from confluent_tiered_storage.platform_rules); the credentials
+    secret's presence is a live fact the renderer checks, not this config check."""
+    if _tier is None:
+        return [], []
+    return _tier.platform_rules(values)
 
 
 def _check_flink(values, errors, warnings, info, catalog, flink_source):

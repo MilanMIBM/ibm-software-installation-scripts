@@ -116,6 +116,14 @@ h_step --warn  status           "${DO_FLINK_STATUS}"           "1.2 flink status
     "${SCRIPT_DIR}/1.2_flink_status.sh"
 h_step         instance-details "${DO_FLINK_INSTANCE_DETAILS}" "1.3 flink get instance details" \
     "${SCRIPT_DIR}/1.3_flink_get_instance_details.sh"
+# Flink AI add-on (flink_ai_addon/): a step only when its settings are in the vars file, so the plan
+# without them stays as it was.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh" ]] && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_flink_ai_helpers.sh"
+if (( ${+functions[flink_ai_configured]} )) && flink_ai_configured; then
+    DO_FLINK_AI="${DO_FLINK_AI:-${FLINK_AI_CHAIN:-true}}"    # flink_ai_addon full install
+    h_step     ai               "${DO_FLINK_AI}"               "flink ai add-on (flink_ai_addon)" \
+        "${SCRIPT_DIR}/flink_ai_addon/full_installprocess-confluent_flink_ai.sh" --from-flink-chain
+fi
 
 h_steps_plan
 h_steps_run

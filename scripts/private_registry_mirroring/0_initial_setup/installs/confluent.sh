@@ -30,6 +30,10 @@ component	flink-cmf	Confluent Manager for Apache Flink chart + images
 component	flink-runtime	FLINK_APPLICATION_IMAGE
 component	flink-sql	FLINK_SQL_IMAGE
 component	flink-cert-manager	upstream cert-manager manifest + images (only if the cluster has no cert-manager)
+component	confluent-gateway	Confluent Gateway on plain CP (CONFLUENT_GATEWAY_IMAGE; opt-in, never prefilled)
+component	flink-sql-2-3	Flink 2.3 SQL image for 2.3 compute pools (version catalog flink/sql_image_2_3; opt-in)
+component	flink-ai-models	Flink AI model servers (FLINK_AI_MODELS_IMAGE; opt-in)
+component	confluent-cli	Confluent CLI image for the in-cluster CLI Job (version catalog confluent/cli_image; opt-in)
 EOF
         ;;
     prefill)

@@ -55,6 +55,12 @@ tap)
         img CONFLUENT_KEYCLOAK_IMAGE "${CONFLUENT_KEYCLOAK_IMAGE:-$(vr_catalog confluent/keycloak_image)}"
         img FLINK_APPLICATION_IMAGE "${FLINK_APPLICATION_IMAGE:-}"
         img FLINK_SQL_IMAGE "${FLINK_SQL_IMAGE:-}"
+        # Opt-in add-on images (written only when mapped, so default selections change nothing).
+        _gw_img="${CONFLUENT_GATEWAY_IMAGE:-$(vr_catalog confluent/gateway/gateway_image)}"
+        [[ "${_gw_img}" == */* && ( "${_gw_img%%/*}" == *.* || "${_gw_img%%/*}" == *:* || "${_gw_img%%/*}" == localhost ) ]] \
+            || _gw_img="docker.io/${_gw_img}"
+        img CONFLUENT_GATEWAY_IMAGE "${_gw_img}"
+        img FLINK_AI_MODELS_IMAGE "${FLINK_AI_MODELS_IMAGE:-$(vr_catalog flink/ai_models_image)}"
         # Operator mode: every CFK CR names the init container. The vars expanded it with
         # the original CONFLUENT_REGISTRY, so it needs its own override. Written only when
         # mapped (component cfk-operator), so nothing changes for a scripts-mode install.
