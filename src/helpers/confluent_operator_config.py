@@ -111,6 +111,11 @@ ALLOWED_VARS = frozenset({
     "FLINK_OLM_PACKAGE", "FLINK_OLM_SUBSCRIPTION_NAME", "FLINK_OLM_CHANNEL", "FLINK_OLM_STARTING_CSV",
     "FLINK_OLM_CATALOG_SOURCE", "FLINK_OLM_CATALOG_SOURCE_NAMESPACE", "FLINK_OLM_INSTALL_PLAN_APPROVAL",
     "FLINK_CFK_NAMESPACE", "FLINK_CMF_RESTCLASS_NAME", "FLINK_ENVIRONMENT_DELETE_WAIT", "FLINK_OLM_SCOPE",
+    # Confluent Private Cloud add-on (.claude/plans/confluent-private-cloud-promotion §3, §5); checked only when
+    # CONFLUENT_PRIVATE_CLOUD_ENABLED=true. Never CONFLUENT_CPC_LICENSE_KEY (a secret).
+    "CONFLUENT_PRIVATE_CLOUD_ENABLED", "CONFLUENT_CPC_INTELLIGENT_REPLICATION", "CONFLUENT_CPC_IR_PUSH_MAX_THREADS",
+    "CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER", "CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES",
+    "CONFLUENT_CPC_MULTI_TENANCY", "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES", "CONFLUENT_BROKER_REPLICAS",
 })
 
 SCRAM_LINKS = (
@@ -489,6 +494,51 @@ def _check_platform(values, errors, warnings, info, license_present, catalog):
         warnings.append("No CONFLUENT_LICENSE_KEY - Confluent Platform runs on the 30-day trial license.")
     if _bool(values, "CONFLUENT_MDS_ENABLED", False):
         info.append("MDS/RBAC in operator mode is phase 5 (unverified: V5, V21)")
+    cpc_errors, cpc_warnings = cpc_platform_rules(values)
+    errors.extend(cpc_errors)
+    warnings.extend(cpc_warnings)
+
+
+CPC_MT_ROUTE_WARNING = ("Confluent Private Cloud Multi-Tenancy: Confluent documents external LogicalKafkaCluster "
+                        "routing with loadBalancer or staticForHostBasedRouting; this repo exposes Kafka through "
+                        "OpenShift routes (untested for tenant bootstrap endpoints)")
+
+
+def cpc_platform_rules(values):
+    """(errors, warnings) of the Confluent Private Cloud settings in operator mode; ([], []) when CPC is off.
+    The renderer (confluent_cfk_render.py) applies the same rules with the same wording."""
+    errors, warnings = [], []
+    if not _bool(values, "CONFLUENT_PRIVATE_CLOUD_ENABLED", False):
+        return errors, warnings
+    if _bool(values, "CONFLUENT_CPC_INTELLIGENT_REPLICATION", True):
+        ints = {}
+        for name, default in (("CONFLUENT_CPC_IR_PUSH_MAX_THREADS", "4"),
+                              ("CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER", "1"),
+                              ("CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES", "209715200")):
+            v = _trim(values.get(name)) or default
+            if not v.isdigit() or int(v) < 1:
+                errors.append(f"{name}='{v}' must be an integer >= 1")
+            else:
+                ints[name] = int(v)
+        mx = ints.get("CONFLUENT_CPC_IR_PUSH_MAX_THREADS")
+        per = ints.get("CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER")
+        if mx is not None and per is not None and per > mx:
+            errors.append(f"CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER={per} must be <= "
+                          f"CONFLUENT_CPC_IR_PUSH_MAX_THREADS={mx}")
+    if _bool(values, "CONFLUENT_CPC_MULTI_TENANCY", False):
+        if not _bool(values, "CONFLUENT_MDS_ENABLED", False):
+            errors.append("CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_MDS_ENABLED=true (RBAC with embedded MDS)")
+        if _trim(values.get("CONFLUENT_SASL_PROTOCOL")).upper() != "SASL_SSL":
+            errors.append("CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_SASL_PROTOCOL=SASL_SSL (TLS on the "
+                          "internal listeners)")
+        if not _bool(values, "CONFLUENT_EXTERNAL_KAFKA_ENABLED", False):
+            errors.append("CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_EXTERNAL_KAFKA_ENABLED=true (TLS "
+                          "external listener)")
+        replicas = _trim(values.get("CONFLUENT_BROKER_REPLICAS"))
+        if replicas and (not replicas.isdigit() or int(replicas) < 3):
+            errors.append(f"CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_BROKER_REPLICAS >= 3 (got {replicas})")
+        warnings.append(CPC_MT_ROUTE_WARNING)
+    return errors, warnings
 
 
 def _check_flink(values, errors, warnings, info, catalog, flink_source):

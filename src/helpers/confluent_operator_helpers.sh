@@ -53,6 +53,8 @@ source "${_CFO_DIR}/common_helpers.sh"
 source "${_CFO_DIR}/confluent_helpers.sh"
 source "${_CP4D_REPO_ROOT}/scripts/operator_install_helpers.sh"
 source "${_CFO_DIR}/version_resolver.sh"
+# Confluent Private Cloud add-on (optional, no side effects on source). Missing helper = CPC off.
+[[ -f "${_CFO_DIR}/confluent_cpc_helpers.sh" ]] && source "${_CFO_DIR}/confluent_cpc_helpers.sh"
 
 # -----------------------------------------------------------------------------
 # Constants (contract 3.2, 2.6, 9.1, 9.2)
@@ -283,6 +285,7 @@ cfo_owner_id() {
 cfo_check_config() {
     local scope="${1:-all}" lic=false out line errors=0
     [[ -n "${CONFLUENT_LICENSE_KEY:-}" ]] && lic=true
+    if [[ "${lic}" == false ]] && _cfo_cpc_enabled; then _cfo_license_key; [[ -n "${REPLY}" ]] && lic=true; fi
     out="$(_cfo_config check --scope "${scope}" --license-present "${lic}" --format text)" || {
         print -r -- "[ERROR] confluent_operator_config.py check failed." >&2
         return 1
@@ -326,6 +329,7 @@ cfo_license_warning() {
 # ${CFO_LICENSE_SECRET} secret in the platform namespace (read-only; an unreadable secret counts as absent).
 _cfo_license_warning_unless_secret() {
     [[ -n "${CONFLUENT_LICENSE_KEY:-}" ]] && return 0
+    if _cfo_cpc_enabled; then _cfo_license_key; [[ -n "${REPLY}" ]] && return 0; fi
     if [[ -n "${PROJECT_CONFLUENT_SERVER:-}" ]] \
         && oc get secret "${CFO_LICENSE_SECRET}" -n "${PROJECT_CONFLUENT_SERVER}" -o name >/dev/null 2>&1; then
         return 0
@@ -1499,11 +1503,30 @@ write("plain.txt", pair)' "${tmp}/creds" "${admin}" "${tmp}" ) || rc=1
     return "${rc}"
 }
 
+# _cfo_cpc_enabled - status 0 when the Confluent Private Cloud add-on is enabled (helper present and
+# CONFLUENT_PRIVATE_CLOUD_ENABLED=true); a missing helper behaves as CPC off.
+_cfo_cpc_enabled() {
+    (( ${+functions[cpc_enabled]} )) && cpc_enabled
+}
+
+# _cfo_license_key - REPLY = the key the license secret carries: the CPC key (cpc_license_key, which falls
+# back to CONFLUENT_LICENSE_KEY) when CPC is enabled, else CONFLUENT_LICENSE_KEY. Never printed.
+_cfo_license_key() {
+    local key="${CONFLUENT_LICENSE_KEY:-}"
+    # (cpc_enabled may use REPLY itself, so REPLY is set last)
+    if _cfo_cpc_enabled && (( ${+functions[cpc_license_key]} )); then
+        key="$(cpc_license_key)"
+    fi
+    REPLY="${key}"
+}
+
 # cfo_ensure_license_secret <ns> - secret confluent-license (license.txt) from
-# CONFLUENT_LICENSE_KEY; sets and exports CFO_LICENSE_PRESENT.
+# CONFLUENT_LICENSE_KEY (the CPC key when Confluent Private Cloud is enabled);
+# sets and exports CFO_LICENSE_PRESENT.
 cfo_ensure_license_secret() {
-    local ns="$1"
-    if [[ -z "${CONFLUENT_LICENSE_KEY:-}" ]]; then
+    local ns="$1" key
+    _cfo_license_key; key="${REPLY}"
+    if [[ -z "${key}" ]]; then
         if oc get secret "${CFO_LICENSE_SECRET}" -n "${ns}" -o name >/dev/null 2>&1; then
             print -r -- "[INFO] No CONFLUENT_LICENSE_KEY; using the existing secret ${CFO_LICENSE_SECRET} in ${ns}."
             export CFO_LICENSE_PRESENT=true
@@ -1517,7 +1540,7 @@ cfo_ensure_license_secret() {
     _cfo_owner; local owner="${REPLY}" tmp rc=0
     tmp="$(_cfo_mktemp)" || return 1
     {
-        ( umask 077; print -rn -- "${CONFLUENT_LICENSE_KEY}" > "${tmp}/license.txt" ) || rc=1
+        ( umask 077; print -rn -- "${key}" > "${tmp}/license.txt" ) || rc=1
         (( rc == 0 )) && cfo_secret_apply "${ns}" "${CFO_LICENSE_SECRET}" "${CFO_LABEL_PART_OF}" \
             "${CFO_LABEL_OWNER_KEY}=${owner}" -- "license.txt=${tmp}/license.txt" || rc=1
     } always {
@@ -1594,6 +1617,18 @@ cfo_render() {
         cfo_live_json "${set}" "${tmp}/live.json" || return 1
         local names
         names="$(cfo_python "${render}" list-inputs)" || return 1
+        # CPC: a non-secret sha256 of the license key becomes a pod-template annotation on Kafka and
+        # KRaftController, so a license change (promote/deactivate) rolls them. Unset when CPC is off.
+        local CFO_LICENSE_CHECKSUM
+        unset CFO_LICENSE_CHECKSUM
+        if _cfo_cpc_enabled; then
+            _cfo_license_key
+            if [[ -n "${REPLY}" ]]; then
+                ( umask 077; print -rn -- "${REPLY}" > "${tmp}/license.sum" ) || return 1
+                CFO_LICENSE_CHECKSUM="$(h_sha256 "${tmp}/license.sum")"
+                rm -f "${tmp}/license.sum"
+            fi
+        fi
         _cfo_with_vars ${(f)names} CFO_OWNER_ID -- cfo_python "${render}" input-from-env --live "${tmp}/live.json" \
             > "${tmp}/input.json" || return 1
         local -a extra=()

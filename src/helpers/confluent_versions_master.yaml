@@ -7,7 +7,7 @@
 # into newly generated confluent_vars.sh files; an existing config keeps the
 # values it already has (edit that file, or regenerate it, to move a cluster).
 #
-# Format: plain "key: value" lines under the four section headers below; a
+# Format: plain "key: value" lines under the section headers below; a
 # value is kept verbatim (quotes optional). Keep every key - one that is
 # missing falls back to legacy_version_resolution.py with a warning.
 #
@@ -53,3 +53,8 @@ flink:
   application_image: confluentinc/cp-flink:2.2.0-cp4   # JAR applications
   application_version: v2_2   # flinkVersion of application_image; CFK 3.4's FlinkApplication CRD accepts up to v2_2
   sql_version: v1_19          # flinkVersion of the flink_sql_image values above
+
+# ---- Confluent Private Cloud add-on (promote_instance_to_confluent_private_cloud) -----
+private_cloud:
+  # CPC Gateway; 1.4.x pairs with CFK 3.4 (the 3.3-style Gateway CR is incompatible)
+  gateway_image: confluentinc/cpc-gateway:1.4.0

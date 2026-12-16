@@ -487,11 +487,43 @@ _broker_external_container_port=""
 _nl=$'\n'
 _license_env=""
 
-if [[ -n "${CONFLUENT_LICENSE_KEY}" ]]; then
+# Confluent Private Cloud (optional add-on). The helper is guarded: when it is
+# missing or CONFLUENT_PRIVATE_CLOUD_ENABLED != true everything below is a no-op
+# and the rendered StatefulSet stays byte-identical.
+_cpc_on=false
+_cpc_helpers="${_CP4D_REPO_ROOT}/src/helpers/confluent_cpc_helpers.sh"
+[[ -f "${_cpc_helpers}" ]] && source "${_cpc_helpers}"
+if (( ${+functions[cpc_enabled]} )) && cpc_enabled; then
+    _cpc_on=true
+fi
+_license_value="${CONFLUENT_LICENSE_KEY}"
+if [[ "${_cpc_on}" == "true" ]] && (( ${+functions[cpc_license_key]} )); then
+    _license_value="$(cpc_license_key)"
+fi
+
+if [[ -n "${_license_value}" ]]; then
     _license_env="
             - name: KAFKA_CONFLUENT_LICENSE
-              value: '${CONFLUENT_LICENSE_KEY}'"
+              value: '${_license_value}'"
 fi
+
+if [[ "${_cpc_on}" == "true" ]]; then
+    # Intelligent Replication env lines (empty when IR is off). Normalised to the
+    # leading-newline style of _license_env whatever the helper emits.
+    if (( ${+functions[cpc_scripts_broker_env]} )); then
+        _cpc_ir_env="$(cpc_scripts_broker_env)"
+        while [[ "${_cpc_ir_env}" == $'\n'* ]]; do _cpc_ir_env="${_cpc_ir_env#$'\n'}"; done
+        if [[ -n "${_cpc_ir_env//[[:space:]]/}" ]]; then
+            _license_env="${_license_env}${_nl}${_cpc_ir_env}"
+        fi
+        unset _cpc_ir_env
+    fi
+    if (( ${+functions[cpc_flag]} )) && cpc_flag CONFLUENT_CPC_MULTI_TENANCY false; then
+        echo "[WARN] CONFLUENT_CPC_MULTI_TENANCY=true: Multi-Tenancy needs operator mode (CONFLUENT_DEPLOY_MODE=operator)."
+        echo "[WARN] Skipping Multi-Tenancy; the platform install continues without it."
+    fi
+fi
+unset _cpc_helpers _license_value
 
 # On the deferred first pass the brokers are deliberately coming up PLAINTEXT
 # with no SCRAM users registered yet. Turning on the RBAC authorizer now would

@@ -48,6 +48,8 @@ LEGACY_PINS = {
     "confluent/operator/fko_csv": "cp-fko.v1.16.1-cp2",
     "confluent/operator/cmf_chart": "2.5.1",
     "confluent/operator/flink_sql_image": "confluentinc/cp-flink-sql:1.19-cmf2.5-cp1",
+    # Confluent Private Cloud add-on
+    "confluent/cpc/gateway_image": "confluentinc/cpc-gateway:1.4.0",
     # OLM channels the install scripts wrote literally
     "channel.nfd": "stable",
     "channel.servicemeshoperator": "stable",

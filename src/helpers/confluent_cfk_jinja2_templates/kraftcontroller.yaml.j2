@@ -12,6 +12,10 @@ spec:
   clusterID: {{ m.cluster_id | q }}
 {{ mac.pod_template(c) }}
 {{ mac.common_tail(c, m) }}
+{# Confluent Private Cloud Multi-Tenancy only: RBAC on the controllers (+ dependencies.mdsKafkaCluster). #}
+{% if c.get("authorization") %}
+  authorization: {{ c.authorization | j }}
+{% endif %}
 {% if c.dependencies %}
   dependencies: {{ c.dependencies | j }}
 {% endif %}

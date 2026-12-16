@@ -52,6 +52,7 @@ _MASTER_DIRECT = {
     ("flink", "application_image"): "flink/application_image",
     ("flink", "application_version"): "flink/application_version",
     ("flink", "sql_version"): "flink/sql_version",
+    ("private_cloud", "gateway_image"): "confluent/cpc/gateway_image",
 }
 # Paths derived from operator_mode.cfk_version / fko_version.
 _CFK_PATHS = ("confluent/operator/cfk_version", "confluent/operator/cfk_init_tag",

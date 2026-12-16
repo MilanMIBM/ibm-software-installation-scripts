@@ -41,6 +41,8 @@ def _():
         confluent_auth_mode_records,
         confluent_component_toggle_records,
         confluent_connector_management_options,
+        confluent_cpc_gateway_expose_options,
+        confluent_cpc_var_order,
         confluent_deploy_mode_records,
         confluent_external_sasl_mechanism_options,
         confluent_internal_sasl_mechanism_options,
@@ -54,7 +56,12 @@ def _():
         confluent_sasl_protocol_records,
         confluent_size_presets,
         confluent_size_records,
+        cpc_check_findings,
         default_confluent_component_toggles,
+        default_confluent_cpc_gateway,
+        default_confluent_cpc_ir_tuning,
+        default_confluent_cpc_multi_tenancy,
+        default_confluent_cpc_switches,
         default_confluent_deploy_mode,
         default_confluent_external_access,
         default_confluent_external_sasl_mechanisms,
@@ -97,6 +104,8 @@ def _():
         confluent_auth_mode_records,
         confluent_component_toggle_records,
         confluent_connector_management_options,
+        confluent_cpc_gateway_expose_options,
+        confluent_cpc_var_order,
         confluent_deploy_mode_records,
         confluent_external_sasl_mechanism_options,
         confluent_internal_sasl_mechanism_options,
@@ -111,7 +120,12 @@ def _():
         confluent_sasl_protocol_records,
         confluent_size_presets,
         confluent_size_records,
+        cpc_check_findings,
         default_confluent_component_toggles,
+        default_confluent_cpc_gateway,
+        default_confluent_cpc_ir_tuning,
+        default_confluent_cpc_multi_tenancy,
+        default_confluent_cpc_switches,
         default_confluent_deploy_mode,
         default_confluent_external_access,
         default_confluent_external_sasl_mechanisms,
@@ -201,6 +215,16 @@ def _():
         "FLINK_OPERATOR_SOURCE",
         "FLINK_CMF_RESOURCE_MODE",
         "FLINK_OLM_INSTALL_PLAN_APPROVAL",
+        # Confluent Private Cloud (plan: .claude/plans/confluent-private-cloud-promotion/)
+        "CONFLUENT_PRIVATE_CLOUD_ENABLED",
+        "CONFLUENT_CPC_CHAIN",
+        "CONFLUENT_CPC_LICENSE_KEY",
+        "CONFLUENT_CPC_INTELLIGENT_REPLICATION",
+        "CONFLUENT_CPC_MULTI_TENANCY",
+        "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES",
+        "CONFLUENT_CPC_TENANTS",
+        "CONFLUENT_CPC_GATEWAY_ENABLED",
+        "CONFLUENT_CPC_GATEWAY_EXPOSE",
     }
     return (widget_controlled_keys,)
 
@@ -359,6 +383,15 @@ def _():
         "flink_operator_source": "**Flink operator source** *(follow = the deploy mode decides: olm with operator, helm with scripts)*:",
         "flink_cmf_resource_mode": "**CMF resources** *(follow = cfk with OLM, cli with Helm)*:",
         "flink_olm_approval": "**cp-fko InstallPlan approval (OLM):**",
+        "include_cpc": "Install as **Confluent Private Cloud**",
+        "cpc_chain": "Run the **Confluent Private Cloud** step in the full platform installer?",
+        "cpc_license_key": "**Confluent Private Cloud license key** *(empty = the Confluent license key above; CPC features need a CPC entitlement)*:",
+        "cpc_ir": "Enable **Intelligent Replication** *(CP >= 8.1, rolls the brokers)*?",
+        "cpc_mt": "Enable **Multi-Tenancy** *(operator mode, CFK 3.4; needs MDS, SASL_SSL, external access, >= 3 brokers; rolls the brokers)*?",
+        "cpc_mt_tenant_services": "Create a per-tenant name **Service** for each tenant (`createTenantNameServices`)?",
+        "cpc_tenants": "**Tenants to create** *(name:ingressBps:egressBps:maxPartitions[:admin-user], comma-separated; empty = none)*:",
+        "cpc_gateway": "Deploy the **Private Cloud Gateway**?",
+        "cpc_gateway_expose": "**Gateway exposure** *(internal = ClusterIP)*:",
     }
     return (widget_labels,)
 
@@ -699,6 +732,68 @@ def _(
 
 
 @app.cell
+def _(
+    confluent_deploy_mode,
+    cpc_chain_checkbox,
+    cpc_gateway_checkbox,
+    cpc_gateway_expose_select,
+    cpc_gateway_records,
+    cpc_ir_checkbox,
+    cpc_ir_tuning_records,
+    cpc_license_key_input,
+    cpc_mt_checkbox,
+    cpc_mt_tenant_services_checkbox,
+    cpc_tenants_input,
+    include_cpc_checkbox,
+    widget_width,
+):
+    # The accordion only appears once the checkbox is selected; Multi-Tenancy only in operator mode.
+    _mt_items = (
+        [
+            cpc_mt_checkbox,
+            *(
+                [cpc_mt_tenant_services_checkbox, cpc_tenants_input]
+                if cpc_mt_checkbox.value
+                else []
+            ),
+        ]
+        if confluent_deploy_mode == "operator"
+        else []
+    )
+    _cpc_accordion = ""
+    if include_cpc_checkbox.value:
+        _cpc_accordion = mo.accordion(
+            items={
+                "*Confluent Private Cloud* ***(optional)***": mo.vstack(
+                    [
+                        cpc_chain_checkbox,
+                        cpc_license_key_input,
+                        cpc_ir_checkbox,
+                        cpc_ir_tuning_records if cpc_ir_checkbox.value else "",
+                        *_mt_items,
+                        cpc_gateway_checkbox,
+                        *(
+                            [
+                                cpc_gateway_expose_select.style({"width": widget_width}),
+                                cpc_gateway_records,
+                            ]
+                            if cpc_gateway_checkbox.value
+                            else []
+                        ),
+                    ],
+                    gap=1,
+                )
+            },
+            multiple=True,
+        )
+    # hstack instead of .center(): the identity harness swaps checkboxes for stand-ins
+    mo.vstack(
+        [mo.hstack([include_cpc_checkbox], justify="center"), _cpc_accordion], gap=1
+    )
+    return
+
+
+@app.cell
 def _(security_warnings):
     security_warnings
     return
@@ -984,6 +1079,108 @@ def _(widget_labels):
         label=widget_labels.get("flink_s3_path_style"), value=True
     )
     return (flink_s3_path_style_checkbox,)
+
+
+@app.cell
+def _(widget_labels):
+    include_cpc_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("include_cpc"), value=False
+    )
+    return (include_cpc_checkbox,)
+
+
+@app.cell
+def _(
+    default_confluent_cpc_gateway,
+    default_confluent_cpc_multi_tenancy,
+    default_confluent_cpc_switches,
+):
+    # Confluent Private Cloud widget defaults, from confluent_id_options_templates.py
+    cpc_widget_defaults = records_to_dict(
+        default_confluent_cpc_switches
+        + default_confluent_cpc_multi_tenancy
+        + default_confluent_cpc_gateway
+    )
+    return (cpc_widget_defaults,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_chain_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("cpc_chain"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_CHAIN"] == "true",
+    )
+    return (cpc_chain_checkbox,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_license_key_input = mo.ui.text(
+        label=widget_labels.get("cpc_license_key"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_LICENSE_KEY"],
+        kind="password",
+        full_width=False,
+    )
+    return (cpc_license_key_input,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_ir_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("cpc_ir"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_INTELLIGENT_REPLICATION"] == "true",
+    )
+    return (cpc_ir_checkbox,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_mt_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("cpc_mt"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_MULTI_TENANCY"] == "true",
+    )
+    return (cpc_mt_checkbox,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_mt_tenant_services_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("cpc_mt_tenant_services"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES"] == "true",
+    )
+    return (cpc_mt_tenant_services_checkbox,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_tenants_input = mo.ui.text(
+        label=widget_labels.get("cpc_tenants"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_TENANTS"],
+        placeholder="team-a:1048576:2097152:500:alice,team-b:::",
+        full_width=True,
+    )
+    return (cpc_tenants_input,)
+
+
+@app.cell
+def _(cpc_widget_defaults, widget_labels):
+    cpc_gateway_checkbox = mo.ui.checkbox(
+        label=widget_labels.get("cpc_gateway"),
+        value=cpc_widget_defaults["CONFLUENT_CPC_GATEWAY_ENABLED"] == "true",
+    )
+    return (cpc_gateway_checkbox,)
+
+
+@app.cell
+def _(confluent_cpc_gateway_expose_options, cpc_widget_defaults, widget_labels):
+    cpc_gateway_expose_select = mo.ui.dropdown(
+        label=widget_labels.get("cpc_gateway_expose"),
+        options=confluent_cpc_gateway_expose_options,
+        value=cpc_widget_defaults["CONFLUENT_CPC_GATEWAY_EXPOSE"],
+        allow_select_none=False,
+        full_width=True,
+    )
+    return (cpc_gateway_expose_select,)
 
 
 @app.cell
@@ -1315,6 +1512,34 @@ def _(
         confluent_sasl_records,
         confluent_web_ui_auth_records,
     )
+
+
+@app.cell
+def _(
+    default_confluent_cpc_gateway,
+    default_confluent_cpc_ir_tuning,
+    sortable_kv,
+    widget_controlled_keys,
+):
+    def _kv(label, records):
+        return sortable_kv(
+            label=label,
+            value=without_keys(records, widget_controlled_keys),
+            addable=False,
+            removable=False,
+            editable=True,
+            movable=False,
+        )
+
+    cpc_ir_tuning_records = _kv(
+        "Intelligent Replication tuning (threads per remote broker <= max threads):",
+        default_confluent_cpc_ir_tuning,
+    )
+    cpc_gateway_records = _kv(
+        "Private Cloud Gateway (brokers get ports bootstrap+1..+N; empty init image = the platform's CFK init image):",
+        default_confluent_cpc_gateway,
+    )
+    return cpc_gateway_records, cpc_ir_tuning_records
 
 
 @app.cell
@@ -1690,6 +1915,63 @@ def _(
 
 @app.cell
 def _(
+    confluent_cpc_var_order,
+    confluent_deploy_mode,
+    cpc_chain_checkbox,
+    cpc_gateway_checkbox,
+    cpc_gateway_expose_select,
+    cpc_gateway_records,
+    cpc_ir_checkbox,
+    cpc_ir_tuning_records,
+    cpc_license_key_input,
+    cpc_mt_checkbox,
+    cpc_mt_tenant_services_checkbox,
+    cpc_tenants_input,
+    default_confluent_cpc_gateway,
+    default_confluent_cpc_ir_tuning,
+    default_confluent_cpc_multi_tenancy,
+    default_confluent_cpc_switches,
+):
+    # Confluent Private Cloud block (rendered only when include_cpc_checkbox is ticked).
+    # Multi-Tenancy is operator mode only: scripts mode writes false (the warnings say so).
+    _mt = confluent_deploy_mode == "operator" and cpc_mt_checkbox.value
+    _cpc_values = {
+        **ordered_values(
+            default_confluent_cpc_switches,
+            overrides={
+                "CONFLUENT_PRIVATE_CLOUD_ENABLED": "true",
+                "CONFLUENT_CPC_CHAIN": bool_str(cpc_chain_checkbox.value),
+                "CONFLUENT_CPC_LICENSE_KEY": cpc_license_key_input.value,
+                "CONFLUENT_CPC_INTELLIGENT_REPLICATION": bool_str(cpc_ir_checkbox.value),
+            },
+        ),
+        **ordered_values(default_confluent_cpc_ir_tuning, cpc_ir_tuning_records),
+        **ordered_values(
+            default_confluent_cpc_multi_tenancy,
+            overrides={
+                "CONFLUENT_CPC_MULTI_TENANCY": bool_str(_mt),
+                "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES": bool_str(
+                    _mt and cpc_mt_tenant_services_checkbox.value
+                ),
+                "CONFLUENT_CPC_TENANTS": cpc_tenants_input.value.strip() if _mt else "",
+            },
+        ),
+        **ordered_values(
+            default_confluent_cpc_gateway,
+            cpc_gateway_records,
+            {
+                "CONFLUENT_CPC_GATEWAY_ENABLED": bool_str(cpc_gateway_checkbox.value),
+                "CONFLUENT_CPC_GATEWAY_EXPOSE": cpc_gateway_expose_select.value,
+            },
+        ),
+    }
+    # Same order as the contract's variable table (and the CPC generator)
+    confluent_private_cloud = {k: _cpc_values[k] for k in confluent_cpc_var_order}
+    return (confluent_private_cloud,)
+
+
+@app.cell
+def _(
     cluster_id_input,
     confluent_component_toggles,
     confluent_deploy_mode,
@@ -1699,8 +1981,13 @@ def _(
     confluent_operator,
     confluent_operator_config,
     confluent_operator_sizing,
+    confluent_private_cloud,
     confluent_sasl,
+    confluent_sizing,
     confluent_web_ui_auth,
+    cpc_check_findings,
+    cpc_license_key_input,
+    cpc_mt_checkbox,
     external_kafka_enabled_checkbox,
     external_sasl_mechanisms_select,
     flink_helm,
@@ -1709,6 +1996,7 @@ def _(
     flink_operator_source,
     flink_sizing,
     flink_state,
+    include_cpc_checkbox,
     include_flink_checkbox,
     internal_sasl_mechanisms_select,
     license_key_input,
@@ -1809,6 +2097,30 @@ def _(
             _values, license_present=bool(license_key_input.value)
         )
         _warnings += [f"Error: {e}" for e in _result["errors"]] + _result["warnings"]
+
+    # Confluent Private Cloud: confluent_cpc.check (the same rules as cpc_check_config) on
+    # the non-secret values; license keys go in as booleans only.
+    if include_cpc_checkbox.value:
+        if confluent_deploy_mode != "operator" and cpc_mt_checkbox.value:
+            _warnings.append(
+                "Confluent Private Cloud Multi-Tenancy needs operator mode (CFK 3.4): it is "
+                "ignored in scripts mode and written as CONFLUENT_CPC_MULTI_TENANCY=false."
+            )
+        _cpc_inputs = {
+            "CONFLUENT_DEPLOY_MODE": confluent_deploy_mode,
+            **confluent_sasl,
+            **confluent_mds,
+            **confluent_external_access,
+            **confluent_sizing,
+            **confluent_private_cloud,
+        }
+        for _secret in ("CONFLUENT_LICENSE_KEY", "CONFLUENT_CPC_LICENSE_KEY"):
+            _cpc_inputs.pop(_secret, None)
+        _warnings += cpc_check_findings(
+            _cpc_inputs,
+            license_present=bool(license_key_input.value),
+            cpc_license_present=bool(cpc_license_key_input.value),
+        )
 
     security_warnings = (
         mo.callout(mo.md("\n".join(f"- {w}" for w in _warnings)), kind="warn")

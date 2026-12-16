@@ -37,6 +37,10 @@ spec:
 {% if c.authorization %}
   authorization: {{ c.authorization | j }}
 {% endif %}
+{# Confluent Private Cloud Multi-Tenancy (CFK 3.4); enabling it rolls every broker. #}
+{% if c.get("multi_tenant") %}
+  multiTenant: {{ c.multi_tenant | j }}
+{% endif %}
   dependencies:
     kRaftController:
       clusterRef:

@@ -213,6 +213,20 @@ fi
 # ==============================================================================
 echo "[INFO] Deleting Confluent workloads from '${NS}' (project preserved)..."
 
+# Confluent Private Cloud add-on (only when confluent_vars.sh holds its block): the gateway goes first so no
+# client route is left pointing at brokers that are going away. Its Deployment/Service/ConfigMap also carry the
+# part-of label below; the license secret (and anything else labelled cpc-gateway) does not, so it is named here.
+# The sourcing sits down here on purpose: --help prints fixed lines of the header above.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_cpc_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_cpc_helpers.sh"
+if (( ${+functions[cpc_configured]} )) && cpc_configured; then
+    echo "[INFO] Deleting the Confluent Private Cloud gateway (if any)..."
+    run oc delete deployment,service,configmap,secret -n "${NS}" \
+        -l app.kubernetes.io/component=cpc-gateway --ignore-not-found --wait=true
+    run oc delete secret "${CONFLUENT_CPC_GATEWAY_LICENSE_SECRET:-confluent-gateway-licenses}" -n "${NS}" \
+        --ignore-not-found
+fi
+
 # Workloads first so nothing restarts a pod that holds a PVC open.
 run oc delete statefulset,deployment -n "${NS}" -l app.kubernetes.io/part-of=confluent --wait=true
 

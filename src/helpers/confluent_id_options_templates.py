@@ -566,6 +566,98 @@ flink_operator_mode_overrides = {
 }
 
 
+# ------------------------------------------------------------------------------
+# Confluent Private Cloud (CPC) add-on (promote_instance_to_confluent_private_cloud)
+# ------------------------------------------------------------------------------
+# Plan: .claude/plans/confluent-private-cloud-promotion/README.md §3, §7. Written as a
+# static block at the end of confluent_vars.sh only when "Install as Confluent Private
+# Cloud" is ticked; the generator 0_cpc_prepare_template_config.sh repeats these defaults.
+
+# internal = ClusterIP; the CFK Gateway has no OpenShift route support
+confluent_cpc_gateway_expose_options = ["internal", "loadbalancer", "nodeport"]
+
+# Switches and the license key (each set by a dedicated widget)
+default_confluent_cpc_switches = [
+    {"key": "CONFLUENT_PRIVATE_CLOUD_ENABLED", "value": "true"},
+    {"key": "CONFLUENT_CPC_CHAIN", "value": "true"},
+    # empty = fall back to CONFLUENT_LICENSE_KEY (features stay off without a CPC entitlement)
+    {"key": "CONFLUENT_CPC_LICENSE_KEY", "value": ""},
+    {"key": "CONFLUENT_CPC_INTELLIGENT_REPLICATION", "value": "true"},
+]
+
+# Intelligent Replication tuning (read-only broker properties; a change rolls the brokers)
+default_confluent_cpc_ir_tuning = [
+    {"key": "CONFLUENT_CPC_IR_PUSH_MAX_THREADS", "value": "4"},
+    # must be <= CONFLUENT_CPC_IR_PUSH_MAX_THREADS
+    {"key": "CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER", "value": "1"},
+    {"key": "CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES", "value": "209715200"},
+]
+
+# Multi-Tenancy (operator mode / CFK 3.4 only)
+default_confluent_cpc_multi_tenancy = [
+    {"key": "CONFLUENT_CPC_MULTI_TENANCY", "value": "false"},
+    {"key": "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES", "value": "false"},
+    # name:ingressBps:egressBps:maxPartitions[:admin-user], comma-separated; empty field = omit
+    {"key": "CONFLUENT_CPC_TENANTS", "value": ""},
+]
+
+# Private Cloud Gateway (ENABLED and EXPOSE are set by dedicated widgets)
+default_confluent_cpc_gateway = [
+    {"key": "CONFLUENT_CPC_GATEWAY_ENABLED", "value": "false"},
+    {
+        "key": "CONFLUENT_CPC_GATEWAY_IMAGE",
+        "value": catalog_value("confluent/cpc/gateway_image", "confluentinc/cpc-gateway:1.4.0"),
+    },
+    {"key": "CONFLUENT_CPC_GATEWAY_NAME", "value": "confluent-gateway"},
+    {"key": "CONFLUENT_CPC_GATEWAY_REPLICAS", "value": "3"},  # CFK Gateway CRD default
+    # docs: min 2 vCPU / 4 GB, recommended 4 / 8
+    {"key": "CONFLUENT_CPC_GATEWAY_CPU_REQUEST", "value": "2"},
+    {"key": "CONFLUENT_CPC_GATEWAY_CPU_LIMIT", "value": "4"},
+    {"key": "CONFLUENT_CPC_GATEWAY_MEM_REQUEST", "value": "4Gi"},
+    {"key": "CONFLUENT_CPC_GATEWAY_MEM_LIMIT", "value": "8Gi"},
+    # route bootstrap port; the brokers get +1..+N (port strategy)
+    {"key": "CONFLUENT_CPC_GATEWAY_PORT", "value": "19092"},
+    {"key": "CONFLUENT_CPC_GATEWAY_ADMIN_PORT", "value": "9190"},
+    {"key": "CONFLUENT_CPC_GATEWAY_EXPOSE", "value": confluent_cpc_gateway_expose_options[0]},
+    {"key": "CONFLUENT_CPC_GATEWAY_LICENSE_SECRET", "value": "confluent-gateway-licenses"},
+    # operator mode; empty = the CFK init image the platform uses
+    {"key": "CONFLUENT_CPC_GATEWAY_INIT_IMAGE", "value": ""},
+]
+
+# Every CPC variable with its default, in the order of the contract's §3 table
+default_confluent_private_cloud = (
+    default_confluent_cpc_switches
+    + default_confluent_cpc_ir_tuning
+    + default_confluent_cpc_multi_tenancy
+    + default_confluent_cpc_gateway
+)
+
+confluent_cpc_var_order = [r["key"] for r in default_confluent_private_cloud]
+
+# Lines around the block in confluent_vars.sh (the generator finds the block by them)
+confluent_cpc_block_begin = "# >>> confluent private cloud (added by promote_instance_to_confluent_private_cloud) >>>"
+confluent_cpc_block_end = "# <<< confluent private cloud (added by promote_instance_to_confluent_private_cloud) <<<"
+
+
+def cpc_check_findings(values, *, license_present, cpc_license_present):
+    """CPC findings for the notebook's warnings: "Error: ..." lines, then warnings.
+
+    Delegates to src/helpers/confluent_cpc.check (the same rules as cpc_check_config);
+    returns [] when that module is not importable, so the notebook still runs.
+    """
+    try:
+        from src.helpers import confluent_cpc
+    except ImportError:
+        return []
+    allowed = getattr(confluent_cpc, "ALLOWED_INPUT_VARS", None)
+    if allowed is not None:
+        values = {k: v for k, v in values.items() if k in allowed}
+    result = confluent_cpc.check(
+        values, license_present=license_present, cpc_license_present=cpc_license_present
+    )
+    return [f"Error: {e}" for e in result.get("errors", [])] + list(result.get("warnings", []))
+
+
 def records_with_overrides(records, overrides):
     """Copy of key/value rows with the values of ``overrides`` swapped in (same keys, same order)."""
     return [{"key": r["key"], "value": overrides.get(r["key"], r["value"])} for r in records]

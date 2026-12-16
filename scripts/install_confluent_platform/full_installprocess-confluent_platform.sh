@@ -141,6 +141,17 @@ h_step --warn  status           "${DO_CONFLUENT_STATUS}"           "1.2 confluen
     "${SCRIPT_DIR}/1.2_confluent_status.sh"
 h_step         instance-details "${DO_CONFLUENT_INSTANCE_DETAILS}" "1.3 confluent get instance details" \
     "${SCRIPT_DIR}/1.3_confluent_get_instance_details.sh"
+# Confluent Private Cloud add-on: the step exists only when confluent_vars.sh holds the CPC block
+# (CONFLUENT_PRIVATE_CLOUD_ENABLED set at all), so the plan without it is unchanged. DO_CPC_ADDON
+# (default CONFLUENT_CPC_CHAIN, true) turns it off; the promote skips the platform re-run because 1.1 just ran.
+[[ -f "${_CP4D_REPO_ROOT}/src/helpers/confluent_cpc_helpers.sh" ]] \
+    && source "${_CP4D_REPO_ROOT}/src/helpers/confluent_cpc_helpers.sh"
+if (( ${+functions[cpc_configured]} )) && cpc_configured; then
+    DO_CPC_ADDON="${(L)${DO_CPC_ADDON:-${CONFLUENT_CPC_CHAIN:-true}}// /}"   # Confluent Private Cloud promote
+    h_step     private-cloud    "${DO_CPC_ADDON}"                  "confluent private cloud promote" \
+        "${SCRIPT_DIR}/promote_instance_to_confluent_private_cloud/full_installprocess-confluent_private_cloud.sh" \
+        --from-platform-chain
+fi
 h_step         iceberg          "${DO_ICEBERG_WATSONX_SETUP}"      "iceberg watsonx.data integration" \
     "${SCRIPT_DIR}/utility_scripts_confluent_platform/x.6_confluent_setup_iceberg_watsonx.sh"
 h_step         flink            "${DO_FLINK_ADDON}"                "flink addon full install (${_flink_note})" \

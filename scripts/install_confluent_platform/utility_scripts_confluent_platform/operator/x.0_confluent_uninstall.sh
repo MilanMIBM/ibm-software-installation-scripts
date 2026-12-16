@@ -254,6 +254,31 @@ fi
 _groups=("${(@f)$(cfo_delete_order)}")
 
 # ------------------------------------------------------------------------------
+# Confluent Private Cloud add-on (only when confluent_vars.sh holds its block; the helper is sourced by
+# confluent_operator_helpers.sh): tenants (LogicalKafkaCluster, irreversible - their topics and ACLs go with
+# them, as with the whole platform) and the Gateway CR go before Kafka, while CFK still runs. A reinstall
+# (CFO_X0_KEEP_STATEFUL=1) keeps both with the brokers.
+if ! ${KEEP_STATEFUL} && (( ${+functions[cpc_configured]} )) && cpc_configured; then
+    echo "[INFO] Confluent Private Cloud: removing tenants and the gateway before the platform."
+    for _cpc_res in logicalkafkaclusters.platform.confluent.io gateways.platform.confluent.io; do
+        if [[ -z "$(oc get crd "${_cpc_res}" -o name --ignore-not-found 2>/dev/null || true)" ]]; then
+            echo "  ${_cpc_res}: CRD not installed - nothing to delete."
+            continue
+        fi
+        if [[ "${_cpc_res}" == logicalkafkaclusters.* ]]; then
+            cf_dry_run --ignore-errors oc delete "${_cpc_res}" --all -n "${NS}" --ignore-not-found \
+                --wait=true --timeout="${T_COMPONENT}s"
+        else
+            cf_dry_run --ignore-errors oc delete "${_cpc_res}" "${CONFLUENT_CPC_GATEWAY_NAME:-confluent-gateway}" \
+                -n "${NS}" --ignore-not-found --wait=true --timeout="${T_COMPONENT}s"
+        fi
+    done
+    cf_dry_run --ignore-errors oc delete secret "${CONFLUENT_CPC_GATEWAY_LICENSE_SECRET:-confluent-gateway-licenses}" \
+        -n "${NS}" --ignore-not-found
+    unset _cpc_res
+fi
+
+# ------------------------------------------------------------------------------
 _group "[2/7]" "Application resources" "${T_COMPONENT}" ${=_groups[1]}
 
 # ------------------------------------------------------------------------------

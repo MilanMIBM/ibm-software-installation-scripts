@@ -25,6 +25,10 @@ metadata:
 {% if c.resources %}
     resources: {{ c.resources | j }}
 {% endif %}
+{# Confluent Private Cloud only (Kafka, KRaftController): license-checksum annotation so a license change rolls. #}
+{% if c.get("pod_annotations") %}
+    annotations: {{ c.pod_annotations | j }}
+{% endif %}
 {%- endmacro %}
 
 {% macro common_tail(c, m) %}

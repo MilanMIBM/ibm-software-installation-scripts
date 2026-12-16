@@ -1,0 +1,36 @@
+apiVersion: platform.confluent.io/v1beta1
+kind: KRaftController
+metadata:
+  name: kraftcontroller
+  namespace: confluent
+  labels:
+    app.kubernetes.io/part-of: confluent
+    confluent.ibm-scripts/installed-by: local.confluent
+    confluent.ibm-scripts/deploy-mode: operator
+spec:
+  replicas: 3
+  image:
+    application: docker.io/confluentinc/cp-server:8.4.0
+    init: docker.io/confluentinc/confluent-init-container:3.4.1
+  dataVolumeCapacity: 10Gi
+  storageClass:
+    name: ocs-storagecluster-ceph-rbd
+  clusterID: Mk3OEYBSD34fcwNTJENDM2
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests:
+        cpu: 250m
+        memory: 1Gi
+      limits:
+        cpu: '1'
+        memory: 2Gi
+    annotations:
+      confluent.ibm-scripts/license-checksum: 45e9deba5d95f75ecb7cf960caa761bb82ce6fd371b4bbfce988faae003f0282
+  injectLabels:
+    app.kubernetes.io/part-of: confluent
+  license:
+    secretRef: confluent-license
+  dependencies:
+    metricsClient:
+      url: http://control-center.confluent.svc.cluster.local:9090

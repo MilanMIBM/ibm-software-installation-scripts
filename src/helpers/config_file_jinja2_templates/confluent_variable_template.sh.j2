@@ -169,3 +169,16 @@ export CONFLUENT_CLUSTER_ID="{{ cluster_id_input.value }}"
 {{ export_block(flink_operator_olm) -}}
 {%- endif -%}
 {% endif %}
+{% if include_cpc_checkbox is defined and include_cpc_checkbox.value -%}
+# >>> confluent private cloud (added by promote_instance_to_confluent_private_cloud) >>>
+# Confluent Private Cloud: promote_instance_to_confluent_private_cloud/ (chained into
+# full_installprocess-confluent_platform.sh when CONFLUENT_CPC_CHAIN=true). NOT managed
+# on re-runs - edit freely. Empty CONFLUENT_CPC_LICENSE_KEY = CONFLUENT_LICENSE_KEY.
+# CONFLUENT_CPC_MULTI_TENANCY is operator mode only. CONFLUENT_CPC_TENANTS:
+# name:ingressBps:egressBps:maxPartitions[:admin-user], comma-separated.
+# CONFLUENT_CPC_GATEWAY_EXPOSE: internal | loadbalancer | nodeport.
+{% for key, value in confluent_private_cloud.items() -%}
+export {{ key }}="{{ value }}"
+{% endfor -%}
+# <<< confluent private cloud (added by promote_instance_to_confluent_private_cloud) <<<
+{% endif -%}

@@ -80,6 +80,22 @@ FRONT_PROXY = "control-center-auth"
 # plus args.front_proxy_secret_digest, the shell's digest of the credentials), so a secret change rolls it.
 FRONT_PROXY_CHECKSUM_ANNOTATION = "confluent.ibm-scripts/front-proxy-secret-checksum"
 LICENSE_WARNING_PREFIX = "No CONFLUENT_LICENSE_KEY"
+# Confluent Private Cloud (.claude/plans/confluent-private-cloud-promotion §2, §5). Pod-template annotation on Kafka
+# and KRaftController: the shell's sha256 of the license key (CFO_LICENSE_CHECKSUM, never the key), so a license
+# change (promote / deactivate) rolls them. Rendered only when CONFLUENT_PRIVATE_CLOUD_ENABLED=true.
+LICENSE_CHECKSUM_ANNOTATION = "confluent.ibm-scripts/license-checksum"
+SHA256_RE = re.compile(r"^[0-9a-f]{64}$")
+CPC_IR_PREFIX = "confluent.intelligent.replication."
+CPC_IR_TUNING = (  # var, property suffix, default
+    ("CONFLUENT_CPC_IR_PUSH_MAX_THREADS", "push.max.threads", "4"),
+    ("CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER", "push.threads.per.remote.broker", "1"),
+    ("CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES", "push.max.memory.buffer.bytes", "209715200"),
+)
+CPC_MT_ROUTE_WARNING = (
+    "Confluent Private Cloud Multi-Tenancy: Confluent documents external LogicalKafkaCluster routing with "
+    "loadBalancer or staticForHostBasedRouting; this repo exposes Kafka through OpenShift routes (untested for "
+    "tenant bootstrap endpoints)"
+)
 SERVICE_ACCOUNT = "confluent"
 CR_NAMES = {
     "KRaftController": "kraftcontroller",
@@ -253,6 +269,17 @@ ALLOWED_INPUT_VARS = frozenset(
         "FLINK_TASKMANAGER_MEMORY",
         "FLINK_OPERATOR_SOURCE",
         "FLINK_CMF_RESOURCE_MODE",
+        # Confluent Private Cloud add-on (read only when CONFLUENT_PRIVATE_CLOUD_ENABLED=true). The CPC key
+        # CONFLUENT_CPC_LICENSE_KEY is a secret (SECRET_VAR_RE) and never allowed; CFO_LICENSE_CHECKSUM is its
+        # sha256, computed by cfo_render.
+        "CONFLUENT_PRIVATE_CLOUD_ENABLED",
+        "CONFLUENT_CPC_INTELLIGENT_REPLICATION",
+        "CONFLUENT_CPC_IR_PUSH_MAX_THREADS",
+        "CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER",
+        "CONFLUENT_CPC_IR_PUSH_MAX_MEMORY_BUFFER_BYTES",
+        "CONFLUENT_CPC_MULTI_TENANCY",
+        "CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES",
+        "CFO_LICENSE_CHECKSUM",
     }
 )
 assert not [
@@ -749,6 +776,58 @@ def _connect_state(ctx):
     }
 
 
+def _cpc(ctx, m, replicas):
+    """Confluent Private Cloud settings of the platform set; None when CPC is off (nothing rendered)."""
+    if not ctx.flag("CONFLUENT_PRIVATE_CLOUD_ENABLED", False):
+        return None
+    cpc = {"ir_overrides": [], "multi_tenant": None, "pod_annotations": None}
+    if ctx.flag("CONFLUENT_CPC_INTELLIGENT_REPLICATION", True):
+        values = {}
+        for var, _, default in CPC_IR_TUNING:
+            values[var] = ctx.integer(var, default=int(default), minimum=1)
+        mx = values["CONFLUENT_CPC_IR_PUSH_MAX_THREADS"]
+        per = values["CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER"]
+        if mx is not None and per is not None and per > mx:
+            ctx.error(
+                f"CONFLUENT_CPC_IR_PUSH_THREADS_PER_REMOTE_BROKER={per} must be <= "
+                f"CONFLUENT_CPC_IR_PUSH_MAX_THREADS={mx}"
+            )
+        # Same lines as cpc_ir_overrides (confluent_cpc_helpers.sh).
+        cpc["ir_overrides"] = [f"{CPC_IR_PREFIX}enable=true"] + [
+            f"{CPC_IR_PREFIX}{suffix}={values[var]}" for var, suffix, _ in CPC_IR_TUNING
+        ]
+    if ctx.flag("CONFLUENT_CPC_MULTI_TENANCY", False):
+        if not m["mds"]:
+            ctx.error(
+                "CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_MDS_ENABLED=true (RBAC with embedded MDS)"
+            )
+        if not m["tls_internal"]:
+            ctx.error(
+                "CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_SASL_PROTOCOL=SASL_SSL (TLS on the internal "
+                "listeners)"
+            )
+        if not m["external"]:
+            ctx.error(
+                "CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_EXTERNAL_KAFKA_ENABLED=true (TLS external listener)"
+            )
+        if replicas is not None and replicas < 3:
+            ctx.error(
+                f"CONFLUENT_CPC_MULTI_TENANCY=true needs CONFLUENT_BROKER_REPLICAS >= 3 (got {replicas})"
+            )
+        ctx.warn(CPC_MT_ROUTE_WARNING)
+        mt = {"enabled": True}
+        if ctx.flag("CONFLUENT_CPC_MT_CREATE_TENANT_NAME_SERVICES", False):
+            mt["createTenantNameServices"] = True
+        cpc["multi_tenant"] = mt
+    checksum = ctx.get("CFO_LICENSE_CHECKSUM")
+    if checksum is not None:
+        if not SHA256_RE.match(checksum):
+            ctx.error("CFO_LICENSE_CHECKSUM must be a lowercase sha256 hex digest")
+        else:
+            cpc["pod_annotations"] = {LICENSE_CHECKSUM_ANNOTATION: checksum}
+    return cpc
+
+
 def _platform_items(ctx):
     m = _common(ctx)
     images = _images(ctx, m)
@@ -775,6 +854,7 @@ def _platform_items(ctx):
         ctx.error(
             f"CONFLUENT_REPLICATION_FACTOR={rf} is larger than CONFLUENT_BROKER_REPLICAS={replicas}"
         )
+    cpc = _cpc(ctx, m, replicas)
 
     # Secrets the CRs reference must exist (the caller creates them first and reports presence).
     if (
@@ -836,6 +916,20 @@ def _platform_items(ctx):
             f"CONFLUENT_KRAFT_STORAGE_SIZE='{kraft_storage}' must match <n>Mi|Gi|Ti"
         )
     metrics = {"metricsClient": {"url": m["urls"]["prometheus"]}} if on["c3"] else {}
+    kraft_extra = {}
+    if cpc:
+        if cpc["pod_annotations"]:
+            kraft_extra["pod_annotations"] = cpc["pod_annotations"]
+        if cpc["multi_tenant"] and m["mds"]:
+            # CPC Multi-Tenancy needs RBAC on the KRaft controllers too, with an MDS dependency on the Kafka
+            # cluster. UNVERIFIED: spelled after the CFK 3.4 "RBAC with KRaft" example (dependencies.mdsKafkaCluster
+            # {bootstrapEndpoint, authentication, tls}); the client credentials/TLS are those every component uses
+            # for the internal listener (_kafka_dependency).
+            kraft_extra["authorization"] = {
+                "type": "rbac",
+                "superUsers": _rbac_super_users(ctx),
+            }
+            metrics = dict(metrics, mdsKafkaCluster=_kafka_dependency(m))
     items.append(
         _item(
             10,
@@ -854,6 +948,7 @@ def _platform_items(ctx):
                 "resources": _resources(ctx, "CONFLUENT_KRAFT", preset=True),
                 "tls": None,
                 "dependencies": metrics,
+                **kraft_extra,
             },
         )
     )
@@ -916,14 +1011,14 @@ def _platform_items(ctx):
         if ctx.flag("CONFLUENT_AUTO_CREATE_TOPICS", True):
             overrides.append("auto.create.topics.enable=true")
         overrides += _scram_overrides(m)
+        if cpc:
+            overrides += cpc["ir_overrides"]
 
     authorization, services, kafka_rest_dep = None, None, None
     if m["mds"]:
-        admin = ctx.get("CONFLUENT_SASL_ADMIN_USER", "confluent-admin")
-        super_user = _mds_super_user(ctx)
         authorization = {
             "type": "rbac",
-            "superUsers": [f"User:{admin}", f"User:{super_user}"],
+            "superUsers": _rbac_super_users(ctx),
         }
         services = {
             "mds": {
@@ -964,6 +1059,18 @@ def _platform_items(ctx):
                 "kafka_rest_dep": kafka_rest_dep,
                 "metrics_url": m["urls"]["prometheus"] if on["c3"] else None,
                 "server_overrides": overrides,
+                **(
+                    {
+                        k: v
+                        for k, v in (
+                            ("pod_annotations", cpc["pod_annotations"]),
+                            ("multi_tenant", cpc["multi_tenant"]),
+                        )
+                        if v
+                    }
+                    if cpc
+                    else {}
+                ),
             },
         )
     )
@@ -1186,6 +1293,12 @@ def _connect_extra(ctx, m, images, component_res, rf, sr_dep):
         "dependencies": deps,
         "server_overrides": overrides,
     }
+
+
+def _rbac_super_users(ctx):
+    """spec.authorization.superUsers of Kafka (and, with CPC Multi-Tenancy, KRaftController)."""
+    admin = ctx.get("CONFLUENT_SASL_ADMIN_USER", "confluent-admin")
+    return [f"User:{admin}", f"User:{_mds_super_user(ctx)}"]
 
 
 def _mds_super_user(ctx):
